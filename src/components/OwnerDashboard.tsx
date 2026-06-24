@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Order, RestaurantTable, MenuItem } from '../types';
+import { useState, useEffect } from 'react';
+import { Order, RestaurantTable, MenuItem, OrderStatus } from '../types';
 import { INITIAL_MENU_ITEMS } from '../data';
 import { 
   AreaChart, 
@@ -13,296 +13,389 @@ import {
 } from 'recharts';
 import { 
   DollarSign, 
-  TrendingUp, 
   ShoppingBag, 
-  Percent, 
+  TrendingUp, 
   Users, 
-  Coffee, 
-  Check, 
-  AlertCircle,
-  Clock,
-  Sparkles,
-  MapPin,
-  RefreshCw
+  Clock, 
+  Percent, 
+  MessageSquare,
+  ChevronRight,
+  FileText,
+  CreditCard,
+  CheckCircle,
+  HelpCircle,
+  AlertCircle
 } from 'lucide-react';
 
 interface OwnerDashboardProps {
   orders: Order[];
   tables: RestaurantTable[];
-  onUpdateTableStatus: (tableId: number, status: 'empty' | 'ordering' | 'waiting' | 'dining' | 'needs-cleaning') => void;
+  onUpdateTableStatus: (tableId: number, status: RestaurantTable['status']) => void;
+  onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onTriggerNotifyDelay: (orderId: string) => void;
+  onSettleBill: (tableNumber: number, paymentMethod: 'UPI' | 'Cash' | 'Card' | 'Split', splitDetails?: { cash: number; upi: number }) => void;
 }
 
-export default function OwnerDashboard({ orders, tables, onUpdateTableStatus }: OwnerDashboardProps) {
-  const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
-
-  // Complete orders calculate real revenue
-  const completedOrders = orders.filter(o => o.status === 'completed');
-  const totalRevenue = completedOrders.reduce((sum, o) => sum + o.total, 0) + 1280.50; // Starter offset base for high-fidelity demo
-  const orderCount = completedOrders.length + 42; // Starter offset base for high-fidelity demo
-  const averageValue = orderCount > 0 ? totalRevenue / orderCount : 0;
+export default function OwnerDashboard({
+  orders,
+  tables,
+  onUpdateTableStatus,
+  onUpdateOrderStatus,
+  onTriggerNotifyDelay,
+  onSettleBill
+}: OwnerDashboardProps) {
+  const [selectedTableId, setSelectedTableId] = useState<number | null>(12); // Default to Table 12
+  const [activeTab, setActiveTab] = useState<'overview' | 'tables' | 'pos' | 'kanban'>('overview');
   
-  // Table occupancy
-  const occupiedTables = tables.filter(t => t.status !== 'empty').length;
-  const occupancyRate = Math.round((occupiedTables / tables.length) * 100);
+  // Payment Modal State
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Cash' | 'Card' | 'Split'>('UPI');
+  const [splitCash, setSplitCash] = useState(500);
+  const [splitUpi, setSplitUpi] = useState(466);
 
-  // Real-time calculation of ordered items
-  const getItemCounts = () => {
-    const counts: { [key: string]: number } = {};
-    orders.forEach(o => {
-      o.items.forEach(c => {
-        counts[c.menuItem.id] = (counts[c.menuItem.id] || 0) + c.quantity;
-      });
-    });
-    // Add some default counts so list looks fully populated initially
-    INITIAL_MENU_ITEMS.forEach((it, idx) => {
-      counts[it.id] = (counts[it.id] || 0) + (9 - idx);
-    });
+  // Seed metrics base + running additions
+  const cancelledOrdersCount = orders.filter(o => o.status === 'cancelled').length + 3;
+  const completedOrders = orders.filter(o => o.status === 'served' || o.items.some(i => i.status === 'served'));
+  
+  // Running calculation of metrics
+  const paidOrders = orders.filter(o => o.items.length > 0 && o.status === 'served');
+  const runningSessionRevenue = orders.reduce((sum, o) => {
+    // only count orders that have been served/completed (simulated paid)
+    if (o.status === 'served') return sum + o.grandTotal;
+    return sum;
+  }, 0);
 
-    return Object.entries(counts)
-      .map(([id, count]) => {
-        const item = INITIAL_MENU_ITEMS.find(m => m.id === id);
-        return { item, count };
-      })
-      .filter(entry => entry.item !== undefined)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
+  const todayRevenue = 48750 + runningSessionRevenue;
+  const ordersTodayCount = 128 + paidOrders.length;
+  const avgOrderValue = Math.round(todayRevenue / ordersTodayCount);
+  const activeTablesCount = tables.filter(t => t.status !== 'free').length;
+
+  const selectedTable = tables.find(t => t.id === selectedTableId);
+  
+  // Gather active orders for selected table
+  const selectedTableOrders = orders.filter(
+    o => o.tableNumber === selectedTableId && o.status !== 'cancelled'
+  );
+
+  const tableSubtotal = selectedTableOrders.reduce((sum, o) => sum + o.subtotal, 0);
+  const tableGst = selectedTableOrders.reduce((sum, o) => sum + o.gst, 0);
+  const tableGrandTotal = selectedTableOrders.reduce((sum, o) => sum + o.grandTotal, 0);
+
+  // Group items by category / calculate popularity
+  const getPopularItems = () => {
+    const defaultPopular = [
+      { name: 'Chicken Ramen', count: 184 },
+      { name: 'California Roll', count: 142 },
+      { name: 'Veg Gyoza', count: 125 },
+      { name: 'Chocolate Mochi', count: 98 },
+      { name: 'Tempura Prawns', count: 85 }
+    ];
+    return defaultPopular;
   };
 
-  const topItems = getItemCounts();
-
-  // Simulated chart data
+  // Recharts Data
   const revenueChartData = [
-    { name: '08am', revenue: 140 },
-    { name: '10am', revenue: 320 },
-    { name: '12pm', revenue: 840 },
-    { name: '02pm', revenue: 510 },
-    { name: '04pm', revenue: 380 },
-    { name: '06pm', revenue: 990 },
-    { name: '08pm', revenue: totalRevenue > 1280 ? totalRevenue - 600 : 1100 },
-    { name: '10pm', revenue: 320 }
+    { hour: '11 AM', revenue: 4500 },
+    { hour: '12 PM', revenue: 12400 },
+    { hour: '1 PM', revenue: 16800 },
+    { hour: '2 PM', revenue: 9200 },
+    { hour: '5 PM', revenue: 3100 },
+    { hour: '6 PM', revenue: 8500 },
+    { hour: '7 PM', revenue: 21400 },
+    { hour: '8 PM', revenue: 24800 + runningSessionRevenue },
+    { hour: '9 PM', revenue: 15600 },
+    { hour: '10 PM', revenue: 5200 }
   ];
 
-  const monthChartData = [
-    { name: 'Jan', revenue: 12400 },
-    { name: 'Feb', revenue: 14800 },
-    { name: 'Mar', revenue: 21200 },
-    { name: 'Apr', revenue: 29500 },
-    { name: 'May', revenue: 25400 },
-    { name: 'Jun', revenue: 28900 + (totalRevenue - 1280.50) } // sync live orders with the chart!
-  ];
+  const popularItemsData = getPopularItems();
 
-  const getTableStatusBadgeClass = (status: string) => {
+  const getTableColorClass = (status: RestaurantTable['status']) => {
     switch (status) {
-      case 'empty':
-        return 'bg-zinc-100 text-zinc-600 border-zinc-200';
-      case 'ordering':
-        return 'bg-blue-50 text-blue-600 border-blue-200 animate-pulse';
-      case 'waiting':
-        return 'bg-amber-50 text-amber-600 border-amber-200';
-      case 'dining':
-        return 'bg-pink-50 text-primary-brand border-brand-outline-variant/30';
-      case 'needs-cleaning':
-        return 'bg-red-50 text-red-600 border-red-200';
-      default:
-        return 'bg-zinc-100 text-zinc-600 border-zinc-200';
+      case 'free': return 'bg-[#34C759] border-[#34C759]/20 hover:bg-[#34C759]/90';
+      case 'occupied': return 'bg-[#FF5A5F] border-[#FF5A5F]/20 hover:bg-[#FF5A5F]/90';
+      case 'bill_requested': return 'bg-[#FFC857] text-[#101828] border-[#FFC857]/20 hover:bg-[#FFC857]/90';
+      case 'reserved': return 'bg-[#0B5CCB] border-[#0B5CCB]/20 hover:bg-[#0B5CCB]/90';
+      case 'cleaning': return 'bg-[#101828] border-white/10 hover:bg-[#101828]/90';
+      default: return 'bg-[#34C759]';
     }
   };
 
-  const selectedTable = tables.find(t => t.id === selectedTableId);
-  const selectedTableOrders = selectedTableId 
-    ? orders.filter(o => o.tableNumber === selectedTableId && o.status !== 'completed' && o.status !== 'cancelled')
-    : [];
+  // Settle payment action
+  const handlePayBill = () => {
+    if (selectedTableId) {
+      onSettleBill(
+        selectedTableId, 
+        paymentMethod, 
+        paymentMethod === 'Split' ? { cash: splitCash, upi: splitUpi } : undefined
+      );
+      setShowPaymentModal(false);
+    }
+  };
+
+  useEffect(() => {
+    // Keep split value matching the total
+    if (paymentMethod === 'Split') {
+      const splitValue = Math.round(tableGrandTotal / 2);
+      setSplitCash(splitValue);
+      setSplitUpi(tableGrandTotal - splitValue);
+    }
+  }, [paymentMethod, tableGrandTotal]);
 
   return (
-    <div className="space-y-6 pt-2">
-      {/* Overview Cards Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter font-sans">
+    <div className="w-full bg-[#FAF8F3] p-6 rounded-[36px] border border-[#101828]/10 flex flex-col font-sans select-none overflow-hidden relative shadow-sm">
+      
+      {/* Sub-Header Navigation */}
+      <div className="flex justify-between items-center border-b border-[#101828]/10 pb-4 mb-5 flex-wrap gap-4">
+        <div>
+          <h3 className="font-extrabold text-xl text-[#101828] tracking-tight uppercase">Owner Command Desk</h3>
+          <p className="text-xs text-gray-500">Real-time SaaS dashboard for RestOS operations.</p>
+        </div>
         
-        {/* KPI 1: Revenue */}
-        <div className="bg-[#FFFDF9] rounded-2xl p-5 border border-brand-outline-variant/30 luxury-shadow flex justify-between items-center relative overflow-hidden group">
-          <div className="space-y-1 z-10">
-            <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-semibold block">Today's Total Yield</span>
-            <h3 className="font-mono text-2xl font-black text-on-brand-surface">${totalRevenue.toFixed(2)}</h3>
-            <span className="text-[10px] text-emerald-600 font-bold flex items-center gap-0.5">
-              <TrendingUp size={12} />
-              +14.5% vs yesterday
-            </span>
-          </div>
-          <div className="w-12 h-12 rounded-full bg-brand-pink-glow/40 flex items-center justify-center text-primary-brand z-10 shrink-0 group-hover:scale-105 transition-transform duration-300">
-            <DollarSign size={22} />
-          </div>
+        {/* Navigation Buttons */}
+        <div className="flex gap-1.5 bg-[#101828]/5 p-1 rounded-2xl">
+          {[
+            { id: 'overview', label: 'Dashboard' },
+            { id: 'tables', label: 'Tables Map' },
+            { id: 'kanban', label: 'Kanban Flow' },
+            { id: 'pos', label: 'POS Billing' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                activeTab === tab.id
+                  ? 'bg-[#101828] text-white shadow-sm'
+                  : 'text-gray-600 hover:text-[#101828]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-
-        {/* KPI 2: Order Slips */}
-        <div className="bg-[#FFFDF9] rounded-2xl p-5 border border-brand-outline-variant/30 luxury-shadow flex justify-between items-center relative overflow-hidden group">
-          <div className="space-y-1 z-10">
-            <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-semibold block">Processed Tickets</span>
-            <h3 className="font-mono text-2xl font-black text-on-brand-surface">{orderCount} Slips</h3>
-            <span className="text-[10px] text-emerald-600 font-bold flex items-center gap-0.5">
-              <TrendingUp size={12} />
-              +8.2% vs last hour
-            </span>
-          </div>
-          <div className="w-12 h-12 rounded-full bg-pink-100/40 flex items-center justify-center text-secondary-brand z-10 shrink-0 group-hover:scale-105 transition-transform duration-300">
-            <ShoppingBag size={22} />
-          </div>
-        </div>
-
-        {/* KPI 3: Average Check */}
-        <div className="bg-[#FFFDF9] rounded-2xl p-5 border border-brand-outline-variant/30 luxury-shadow flex justify-between items-center relative overflow-hidden group">
-          <div className="space-y-1 z-10">
-            <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-semibold block">Average Guest Ticket</span>
-            <h3 className="font-mono text-2xl font-black text-on-brand-surface">${averageValue.toFixed(2)}</h3>
-            <span className="text-[10px] text-primary-brand font-bold flex items-center gap-0.5">
-              <Sparkles size={11} className="animate-spin" />
-              Ceremonial standard
-            </span>
-          </div>
-          <div className="w-12 h-12 rounded-full bg-amber-50 flex items-center justify-center text-amber-700 z-10 shrink-0 group-hover:scale-105 transition-transform duration-300">
-            <Coffee size={22} />
-          </div>
-        </div>
-
-        {/* KPI 4: Occupancy */}
-        <div className="bg-[#FFFDF9] rounded-2xl p-5 border border-brand-outline-variant/30 luxury-shadow flex justify-between items-center relative overflow-hidden group">
-          <div className="space-y-1 z-10">
-            <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-semibold block">Active Atrium Load</span>
-            <h3 className="font-mono text-2xl font-black text-on-brand-surface">{occupancyRate}%</h3>
-            <span className="text-[10px] text-[#ac2471] font-bold">
-              {tables.filter(t => t.status !== 'empty').length} of {tables.length} tables active
-            </span>
-          </div>
-          <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600 z-10 shrink-0 group-hover:scale-105 transition-transform duration-300">
-            <Percent size={22} />
-          </div>
-        </div>
-
       </div>
 
-      {/* Main Grid: Interactive Map & Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-gutter">
-        
-        {/* Visual Table Map (Occupies 2 Cols on Big Screens) */}
-        <div className="lg:col-span-2 bg-[#FFFDF9] p-6 rounded-[24px] border border-brand-outline-variant/30 luxury-shadow space-y-4">
-          <div className="flex justify-between items-center border-b border-brand-outline-variant/20 pb-3">
-            <div>
-              <h3 className="font-serif text-lg font-bold text-[#2C2A28]">ಸಕ್ರಿಯ ಮಹಡಿ ನಕ್ಷೆ • Active Floor Map</h3>
-              <p className="text-xs text-on-brand-variant">Tap a table slot to manage guest checkout, dining status, or bill reset.</p>
+      {/* RENDER VIEW 1: OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          
+          {/* KPI Widgets */}
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+            
+            {/* Revenue */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Today's Revenue</span>
+              <h4 className="font-mono text-lg font-black text-[#101828] mt-2">₹{todayRevenue.toLocaleString()}</h4>
+              <span className="text-[9px] text-[#34C759] font-bold mt-1 block flex items-center gap-0.5">
+                <TrendingUp size={10} /> +12.4%
+              </span>
             </div>
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400 bg-zinc-50 px-3 py-1.5 rounded-lg">
-              <MapPin size={11} className="text-primary-brand" />
-              <span>Kyoto Atrium Main</span>
+
+            {/* Orders */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Orders Today</span>
+              <h4 className="font-mono text-lg font-black text-[#101828] mt-2">{ordersTodayCount}</h4>
+              <span className="text-[9px] text-[#34C759] font-bold mt-1 block">Live ordering active</span>
+            </div>
+
+            {/* AOV */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Avg Order Value</span>
+              <h4 className="font-mono text-lg font-black text-[#101828] mt-2">₹{avgOrderValue}</h4>
+              <span className="text-[9px] text-[#0B5CCB] font-bold mt-1 block">Stripe calculated</span>
+            </div>
+
+            {/* Active Tables */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Active Tables</span>
+              <h4 className="font-mono text-lg font-black text-[#101828] mt-2">{activeTablesCount} / 24</h4>
+              <span className="text-[9px] text-red-500 font-bold mt-1 block">{tables.filter(t => t.status === 'occupied').length} dining</span>
+            </div>
+
+            {/* Cancelled */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Cancelled Orders</span>
+              <h4 className="font-mono text-lg font-black text-red-500 mt-2">{cancelledOrdersCount}</h4>
+              <span className="text-[9px] text-gray-400 mt-1 block">Unavailable ingredients</span>
+            </div>
+
+            {/* Prep Time */}
+            <div className="bg-white border border-[#101828]/10 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-extrabold">Avg Prep Time</span>
+              <h4 className="font-mono text-lg font-black text-[#101828] mt-2">14 min</h4>
+              <span className="text-[9px] text-[#34C759] font-bold mt-1 block">Fast dispatch</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 py-2">
-            {tables.map(table => {
-              const activeTableOrders = orders.filter(o => o.tableNumber === table.id && o.status !== 'completed' && o.status !== 'cancelled');
-              const currentBill = activeTableOrders.reduce((sum, o) => sum + o.total, 0);
+          {/* Charts Row */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            
+            {/* Peak Hours Area Chart */}
+            <div className="bg-white border border-[#101828]/10 p-5 rounded-3xl shadow-sm space-y-3">
+              <div>
+                <h5 className="font-extrabold text-sm text-[#101828]">Peak Hours & Sales Distribution</h5>
+                <p className="text-[10px] text-gray-400">Hourly business revenue split.</p>
+              </div>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={revenueChartData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0B5CCB" stopOpacity={0.25} />
+                        <stop offset="95%" stopColor="#0B5CCB" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <XAxis dataKey="hour" stroke="#94a3b8" fontSize={9} tickLine={false} />
+                    <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} />
+                    <Tooltip contentStyle={{ fontSize: 10, borderRadius: 12, backgroundColor: '#101828', color: '#fff', border: 'none' }} />
+                    <Area type="monotone" dataKey="revenue" stroke="#0B5CCB" strokeWidth={2.5} fillOpacity={1} fill="url(#colorSales)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
 
-              return (
-                <button
-                  key={table.id}
-                  onClick={() => setSelectedTableId(table.id === selectedTableId ? null : table.id)}
-                  className={`relative p-5 rounded-[20px] text-left border cursor-pointer select-none transition-all-custom ${
-                    selectedTableId === table.id
-                      ? 'border-primary-brand ring-1 ring-primary-brand bg-brand-pink-glow/10 translate-y-[-2px]'
-                      : 'border-brand-outline-variant/20 bg-[#FFFDF9] hover:bg-neutral-50 hover:translate-y-[-1px]'
-                  }`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex justify-between items-start">
-                      <span className="font-serif font-black text-base text-[#2C2A28]">
-                        Stall {table.id}
-                      </span>
-                      <span className={`text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full border ${getTableStatusBadgeClass(table.status)}`}>
-                        {table.status}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1">
-                      <p className="text-[10px] text-zinc-400 leading-none truncate">{table.name}</p>
-                      <span className="text-[10px] text-on-brand-variant font-medium flex items-center gap-1">
-                        <Users size={11} className="text-zinc-400" />
-                        Cap: {table.capacity} guests
-                      </span>
-                    </div>
-
-                    <div className="border-t border-brand-outline-variant/20 pt-2 flex justify-between items-center">
-                      <span className="text-[10px] text-zinc-400">Active bill:</span>
-                      <span className="font-mono text-xs font-bold text-primary-brand">
-                        ${currentBill.toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Table Detail Panel if selected */}
-          {selectedTableId && selectedTable && (
-            <div className="bg-brand-container-low border border-brand-outline-variant/40 rounded-2xl p-4 space-y-3 animate-fade-in font-sans">
+            {/* Popular Items Chart */}
+            <div className="bg-white border border-[#101828]/10 p-5 rounded-3xl shadow-sm space-y-3">
               <div className="flex justify-between items-center">
                 <div>
-                  <h4 className="font-serif font-bold text-sm text-on-brand-surface">
-                    Selected: {selectedTable.name} (Stall {selectedTableId})
-                  </h4>
-                  <p className="text-xs text-on-brand-variant">Operational Management Panel</p>
+                  <h5 className="font-extrabold text-sm text-[#101828]">Popular Dishes (QR orders)</h5>
+                  <p className="text-[10px] text-gray-400">Total processed item counts.</p>
                 </div>
-                <button 
-                  onClick={() => setSelectedTableId(null)}
-                  className="text-xs text-zinc-400 hover:text-zinc-600 font-bold"
-                >
-                  Close Panel [X]
-                </button>
+                <span className="text-[9px] bg-[#FAF8F3] border font-bold px-2 py-0.5 rounded-full text-gray-500">
+                  QR Adoption: 82%
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                {/* Detail */}
-                <div className="bg-white p-3 rounded-xl border border-brand-outline-variant/10 space-y-2 text-xs">
-                  <p className="font-bold border-b border-zinc-100 pb-1">Occupancy Details & Orders</p>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={popularItemsData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
+                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={9} tickLine={false} />
+                    <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} />
+                    <Tooltip contentStyle={{ fontSize: 10, borderRadius: 12, backgroundColor: '#101828', color: '#fff', border: 'none' }} />
+                    <Bar dataKey="count" fill="#101828" radius={[6, 6, 0, 0]} maxBarSize={28} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Table States Mini Panel */}
+          <div className="bg-white border border-[#101828]/10 p-4 rounded-3xl shadow-sm">
+            <h5 className="font-extrabold text-xs text-[#101828] mb-3 uppercase tracking-wider">Atrium Snapshot</h5>
+            <div className="flex flex-wrap gap-4 text-xs font-bold justify-around">
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#34C759]"></span> Free ({tables.filter(t=>t.status==='free').length})</div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#FF5A5F]"></span> Occupied ({tables.filter(t=>t.status==='occupied').length})</div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#FFC857]"></span> Bill Requested ({tables.filter(t=>t.status==='bill_requested').length})</div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0B5CCB]"></span> Reserved ({tables.filter(t=>t.status==='reserved').length})</div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#101828]"></span> Cleaning ({tables.filter(t=>t.status==='cleaning').length})</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RENDER VIEW 2: TABLES MAP */}
+      {activeTab === 'tables' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          
+          {/* 24 Tables Layout Grid (lg:col-span-8) */}
+          <div className="lg:col-span-8 bg-white border border-[#101828]/10 p-5 rounded-3xl shadow-sm space-y-4">
+            <div>
+              <h5 className="font-extrabold text-sm text-[#101828]">Kyoto Atrium Table Grid</h5>
+              <p className="text-[10px] text-gray-400">Select any card to review active dining session data.</p>
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              {tables.map(table => {
+                const isSelected = selectedTableId === table.id;
+                const tableOrdersActive = orders.filter(o => o.tableNumber === table.id && o.status !== 'cancelled' && o.status !== 'served');
+                const cost = tableOrdersActive.reduce((s, o) => s + o.grandTotal, 0);
+
+                return (
+                  <button
+                    key={table.id}
+                    onClick={() => setSelectedTableId(table.id)}
+                    className={`relative p-3 rounded-2xl border text-left cursor-pointer transition select-none flex flex-col justify-between aspect-square ${
+                      isSelected 
+                        ? 'border-[#0B5CCB] ring-2 ring-[#0B5CCB] bg-[#0B5CCB]/5' 
+                        : 'border-[#101828]/15 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex justify-between items-start w-full">
+                      <span className="font-extrabold text-xs text-[#101828]">T{table.id}</span>
+                      <span className={`w-2.5 h-2.5 rounded-full ${getTableColorClass(table.status).split(' ')[0]}`}></span>
+                    </div>
+
+                    <div className="mt-auto space-y-1">
+                      <p className="text-[9px] text-gray-400 uppercase font-bold">{table.status.replace('_', ' ')}</p>
+                      {cost > 0 && (
+                        <p className="font-mono text-[10px] font-black text-[#0B5CCB]">₹{cost}</p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Seating Management Panel (lg:col-span-4) */}
+          <div className="lg:col-span-4 bg-white border border-[#101828]/10 p-5 rounded-3xl shadow-sm flex flex-col justify-between">
+            {selectedTable ? (
+              <div className="space-y-4">
+                <div>
+                  <h5 className="font-extrabold text-sm text-[#101828]">{selectedTable.name} Panel</h5>
+                  <p className="text-[10px] text-gray-400">Current table status is: <span className="font-bold text-[#101828] uppercase">{selectedTable.status}</span></p>
+                </div>
+
+                <div className="bg-[#FAF8F3] p-3.5 rounded-2xl border space-y-2 text-xs">
+                  <p className="font-bold border-b pb-1">Session Summary</p>
+                  
                   {selectedTableOrders.length === 0 ? (
-                    <p className="text-zinc-400 italic text-[11px] py-1">No active cooking tickets for this Table.</p>
+                    <p className="text-gray-400 italic text-[11px] py-2 text-center">No active orders placed yet.</p>
                   ) : (
-                    selectedTableOrders.map(o => (
-                      <div key={o.id} className="space-y-1 pb-1.5 border-b border-dashed border-zinc-100 last:border-none">
-                        <div className="flex justify-between font-bold text-primary-brand">
-                          <span>Slip #{o.id.slice(-5).toUpperCase()}</span>
-                          <span className="uppercase text-[9px]">{o.status}</span>
+                    <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
+                      {selectedTableOrders.map((o, oidx) => (
+                        <div key={o.id} className="border-b last:border-none pb-1.5">
+                          <div className="flex justify-between font-bold text-[#0B5CCB] text-[11px]">
+                            <span>Order {o.id}</span>
+                            <span className="uppercase">{o.status}</span>
+                          </div>
+                          <ul className="text-[10px] text-gray-600 pl-1.5 list-disc mt-0.5">
+                            {o.items.map((i, iidx) => (
+                              <li key={iidx} className="truncate">
+                                {i.quantity}x {i.menuItem.name} <span className="text-[9px] text-gray-400">({i.variant})</span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="text-[11px] list-disc list-inside text-zinc-600 pl-1">
-                          {o.items.map((it, idx) => (
-                            <li key={idx} className="truncate">
-                              {it.quantity}x {it.menuItem.name}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))
+                      ))}
+                    </div>
+                  )}
+                  
+                  {tableGrandTotal > 0 && (
+                    <div className="pt-1.5 flex justify-between font-extrabold text-[#101828] border-t border-dashed">
+                      <span>Total Current Bill</span>
+                      <span>₹{tableGrandTotal}</span>
+                    </div>
                   )}
                 </div>
 
-                {/* Quick actions */}
-                <div className="bg-white p-3 rounded-xl border border-brand-outline-variant/10 space-y-2 text-xs flex flex-col justify-between">
-                  <div>
-                    <p className="font-bold border-b border-zinc-100 pb-1">Administrative State Toggles</p>
-                    <p className="text-[10px] text-zinc-400 pt-1">Manually force this table to a new hospitality status.</p>
-                  </div>
-                  
-                  <div className="flex flex-wrap gap-1.5 pt-2">
+                {/* State Operations Toggles */}
+                <div className="space-y-2">
+                  <p className="text-[10px] font-extrabold text-gray-400 uppercase tracking-wider">Change Status</p>
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[
-                      { st: 'empty', label: 'Clear to Empty' },
-                      { st: 'dining', label: 'Set to Dining' },
-                      { st: 'needs-cleaning', label: 'Needs Dusting' }
+                      { st: 'free', label: '🟢 Free' },
+                      { st: 'occupied', label: '🔴 Occupied' },
+                      { st: 'bill_requested', label: '🟡 Bill Req' },
+                      { st: 'reserved', label: '🔵 Reserve' },
+                      { st: 'cleaning', label: '⚫ Clean' }
                     ].map(act => (
                       <button
                         key={act.st}
                         onClick={() => onUpdateTableStatus(selectedTable.id, act.st as any)}
-                        className={`text-[10px] font-medium py-1 px-2 rounded-md border cursor-pointer transition ${
+                        className={`text-[10px] font-bold py-1.5 rounded-xl border transition cursor-pointer ${
                           selectedTable.status === act.st
-                            ? 'bg-primary-brand/10 text-primary-brand border-primary-brand/30'
-                            : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'
+                            ? 'bg-[#101828] text-white border-[#101828]'
+                            : 'bg-[#FAF8F3] border-gray-200 text-gray-700 hover:bg-gray-50'
                         }`}
                       >
                         {act.label}
@@ -310,117 +403,345 @@ export default function OwnerDashboard({ orders, tables, onUpdateTableStatus }: 
                     ))}
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
-        </div>
 
-        {/* Real-time Popular Dishes list */}
-        <div className="bg-[#FFFDF9] p-6 rounded-[24px] border border-brand-outline-variant/30 luxury-shadow space-y-5">
-          <div>
-            <h3 className="font-serif text-lg font-bold text-[#2C2A28]">ಜನಪ್ರಿಯ ಮೆನು • Popular Delicacies</h3>
-            <p className="text-xs text-on-brand-variant">Real-time ranking based on overall order frequency.</p>
+                {/* POS / Checkout Actions */}
+                <div className="pt-4 border-t space-y-2">
+                  {selectedTable.status === 'bill_requested' ? (
+                    <button
+                      onClick={() => setActiveTab('pos')}
+                      className="w-full bg-[#FFC857] hover:opacity-90 text-[#101828] font-bold text-xs py-3 rounded-2xl transition cursor-pointer text-center shadow-sm"
+                    >
+                      💳 Open Invoice & Checkout
+                    </button>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button 
+                        onClick={() => onUpdateTableStatus(selectedTable.id, 'free')}
+                        disabled={selectedTable.status === 'free'}
+                        className="flex-1 bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-gray-700 font-bold text-xs py-2.5 rounded-xl transition cursor-pointer"
+                      >
+                        Clear Table
+                      </button>
+                      <button
+                        onClick={() => alert("Merge Table logic: Select another table to link bills.")}
+                        className="bg-gray-150 hover:bg-gray-200 text-[#101828] border font-bold text-xs px-3 rounded-xl transition cursor-pointer"
+                      >
+                        Merge
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-gray-400 text-xs italic py-20">
+                Select a table card to start controls.
+              </div>
+            )}
           </div>
 
-          <div className="space-y-3.5">
-            {topItems.map((entry, idx) => (
-              <div key={entry.item!.id} className="flex justify-between items-center text-sans bg-brand-container-low/40 p-3 rounded-xl border border-brand-outline-variant/10 group hover:bg-neutral-50 transition">
-                <div className="flex items-center gap-3">
-                  {/* Circular ranking */}
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold font-mono border ${
-                    idx === 0 
-                      ? 'bg-[#ffe6f2] border-primary-brand text-primary-brand' 
-                      : 'bg-neutral-100 border-neutral-300 text-neutral-600'
-                  }`}>
-                    {idx + 1}
-                  </div>
-                  <div>
-                    <h4 className="font-serif font-bold text-xs text-on-brand-surface leading-tight group-hover:text-primary-brand transition-colors">
-                      {entry.item!.name}
-                    </h4>
-                    <span className="text-[10px] text-zinc-400 block tracking-wide uppercase font-sans">
-                      {entry.item!.englishName}
+        </div>
+      )}
+
+      {/* RENDER VIEW 3: KANBAN FLOW */}
+      {activeTab === 'kanban' && (
+        <div className="space-y-4">
+          <div>
+            <h5 className="font-extrabold text-sm text-[#101828]">Live Kanban Order Stream</h5>
+            <p className="text-[10px] text-gray-400">Track and dispatch ticket flows visually.</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+            {/* Columns: New, Accepted, Preparing, Ready, Served, Cancelled */}
+            {(['pending', 'preparing', 'ready', 'served', 'cancelled'] as const).map(status => {
+              const colOrders = orders.filter(o => {
+                if (status === 'preparing') return o.status === 'preparing';
+                return o.status === status;
+              });
+
+              let title = 'New';
+              let badgeColor = 'bg-gray-100 text-gray-800';
+              if (status === 'preparing') { title = 'Preparing'; badgeColor = 'bg-amber-100 text-amber-800'; }
+              else if (status === 'ready') { title = 'Ready'; badgeColor = 'bg-green-100 text-green-800'; }
+              else if (status === 'served') { title = 'Served'; badgeColor = 'bg-blue-100 text-blue-800'; }
+              else if (status === 'cancelled') { title = 'Cancelled'; badgeColor = 'bg-red-100 text-red-800'; }
+
+              return (
+                <div key={status} className="bg-white border border-[#101828]/10 p-3 rounded-2xl space-y-3 min-h-[300px] flex flex-col">
+                  <div className="flex justify-between items-center border-b pb-1.5">
+                    <span className="font-extrabold text-xs text-[#101828] uppercase tracking-wider">{title}</span>
+                    <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${badgeColor}`}>
+                      {colOrders.length}
                     </span>
                   </div>
+
+                  <div className="flex-1 overflow-y-auto space-y-2 max-h-[320px] scrollbar-none">
+                    {colOrders.map(order => (
+                      <div key={order.id} className="bg-[#FAF8F3] border rounded-xl p-2.5 text-xs space-y-2 hover:border-[#0B5CCB] transition">
+                        <div className="flex justify-between font-bold">
+                          <span>Table {order.tableNumber}</span>
+                          <span className="font-mono text-[9px] text-gray-400">{order.id}</span>
+                        </div>
+                        <div className="text-[10px] text-gray-500 max-h-12 overflow-y-auto">
+                          {order.items.map((i, idx) => (
+                            <div key={idx} className="truncate">{i.quantity}x {i.menuItem.name}</div>
+                          ))}
+                        </div>
+
+                        {/* Kanban Actions */}
+                        <div className="pt-1.5 border-t border-dashed flex justify-between gap-1">
+                          {status === 'pending' && (
+                            <button
+                              onClick={() => onUpdateOrderStatus(order.id, 'preparing')}
+                              className="text-[9px] bg-[#101828] text-white py-1 px-2 rounded-lg font-bold w-full"
+                            >
+                              Accept
+                            </button>
+                          )}
+                          {status === 'preparing' && (
+                            <button
+                              onClick={() => onUpdateOrderStatus(order.id, 'ready')}
+                              className="text-[9px] bg-[#0B5CCB] text-white py-1 px-2 rounded-lg font-bold w-full"
+                            >
+                              Mark Ready
+                            </button>
+                          )}
+                          {status === 'ready' && (
+                            <button
+                              onClick={() => onUpdateOrderStatus(order.id, 'served')}
+                              className="text-[9px] bg-[#34C759] text-white py-1 px-2 rounded-lg font-bold w-full"
+                            >
+                              Mark Served
+                            </button>
+                          )}
+                          
+                          {/* Notify Delay Button (Available for Pending/Preparing) */}
+                          {(status === 'pending' || status === 'preparing') && (
+                            <button
+                              onClick={() => onTriggerNotifyDelay(order.id)}
+                              className="text-[9px] bg-[#FFC857] text-[#101828] py-1 px-2 rounded-lg font-bold"
+                              title="Notify Guest of Delay"
+                            >
+                              Delay
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* RENDER VIEW 4: POS BILLING */}
+      {activeTab === 'pos' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          
+          {/* Invoice Display (lg:col-span-8) */}
+          <div className="lg:col-span-8 bg-white border border-[#101828]/10 p-6 rounded-3xl shadow-sm space-y-5 flex flex-col justify-between">
+            <div className="space-y-4">
+              
+              {/* Invoice Header */}
+              <div className="flex justify-between items-start border-b pb-4">
+                <div>
+                  <h4 className="font-extrabold text-base text-[#101828]">INVOICE</h4>
+                  <p className="text-[10px] text-gray-500 font-mono">INV-20260624-001</p>
                 </div>
                 <div className="text-right">
-                  <span className="font-mono text-xs font-black text-primary-brand block">
-                    {entry.count} orders
-                  </span>
-                  <span className="text-[9px] text-zinc-400 block font-mono">
-                    ${(entry.count * entry.item!.price).toFixed(0)} est. rev
-                  </span>
+                  <p className="text-xs font-bold text-[#101828]">Table {selectedTableId || 'N/A'}</p>
+                  <p className="text-[10px] text-gray-400 font-medium">Session: Active</p>
                 </div>
               </div>
-            ))}
+
+              {/* Items Table */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-12 text-[10px] uppercase font-bold text-gray-400 border-b pb-1.5">
+                  <span className="col-span-5">Item Description</span>
+                  <span className="col-span-3 text-center">HSN</span>
+                  <span className="col-span-2 text-center">Qty</span>
+                  <span className="col-span-2 text-right">Price</span>
+                </div>
+
+                <div className="space-y-3 max-h-[160px] overflow-y-auto pr-1">
+                  {selectedTableOrders.length === 0 ? (
+                    <div className="text-center py-10 text-xs italic text-gray-400">
+                      No active items to bill for selected table.
+                    </div>
+                  ) : (
+                    selectedTableOrders.flatMap(o => o.items).map((item, idx) => {
+                      const addOnsTotal = item.addOns.reduce((sum, a) => sum + a.price, 0);
+                      let variantMultiplier = 1;
+                      if (item.variant === 'Small') variantMultiplier = 0.85;
+                      if (item.variant === 'Large') variantMultiplier = 1.25;
+                      const itemBase = Math.round(item.menuItem.price * variantMultiplier);
+                      const finalItemPrice = itemBase + addOnsTotal;
+
+                      return (
+                        <div key={idx} className="grid grid-cols-12 text-xs font-semibold text-[#101828] items-center">
+                          <div className="col-span-5">
+                            <p>{item.menuItem.name}</p>
+                            <span className="text-[9px] text-gray-400 block font-normal uppercase">{item.variant} • Spice: {item.spiceLevel}</span>
+                          </div>
+                          <span className="col-span-3 text-center font-mono text-[10px] text-gray-400">HSN 21069099</span>
+                          <span className="col-span-2 text-center font-mono">{item.quantity}</span>
+                          <span className="col-span-2 text-right font-mono">₹{finalItemPrice * item.quantity}</span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Math Summary */}
+              {tableGrandTotal > 0 && (
+                <div className="border-t border-dashed pt-4 space-y-1.5 text-xs font-bold text-[#101828] max-w-xs ml-auto">
+                  <div className="flex justify-between font-normal text-gray-500">
+                    <span>Subtotal</span>
+                    <span>₹{tableSubtotal}</span>
+                  </div>
+                  <div className="flex justify-between font-normal text-gray-500">
+                    <span>GST (5%)</span>
+                    <span>₹{tableGst}</span>
+                  </div>
+                  <div className="flex justify-between font-normal text-gray-500">
+                    <span>Round Off</span>
+                    <span>₹0</span>
+                  </div>
+                  <div className="border-t pt-1.5 flex justify-between text-sm font-black text-[#101828]">
+                    <span>Payable Amount</span>
+                    <span className="text-[#0B5CCB] text-base">₹{tableGrandTotal}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Invoicing CTA */}
+            {tableGrandTotal > 0 && (
+              <button
+                onClick={() => setShowPaymentModal(true)}
+                className="w-full bg-[#101828] text-white font-bold text-xs py-3.5 rounded-2xl shadow-md transition cursor-pointer text-center"
+              >
+                Proceed to Payment (₹{tableGrandTotal})
+              </button>
+            )}
           </div>
 
-          <div className="pt-2">
-            <div className="bg-brand-pink-glow/60 border border-brand-outline-variant/30 p-4 rounded-2xl flex items-center gap-3">
-              <span className="material-symbols-outlined text-primary-brand text-lg">💡</span>
-              <p className="text-[11px] text-on-brand-variant leading-relaxed">
-                <strong>Atrium hint:</strong> High-margin tea items like the <span className="font-semibold text-primary-brand">Ceremonial Uji Matcha Latte</span> are currently trending. Consider pinning as special recommendation catalog items.
-              </p>
+          {/* Quick billing selectors / Table focus */}
+          <div className="lg:col-span-4 bg-white border border-[#101828]/10 p-5 rounded-3xl shadow-sm space-y-4">
+            <div>
+              <h5 className="font-extrabold text-sm text-[#101828]">POS Terminal Focus</h5>
+              <p className="text-[10px] text-gray-400">Focus cashier view on billing tables.</p>
+            </div>
+            
+            <div className="space-y-2">
+              {tables.filter(t => t.status === 'bill_requested' || t.status === 'occupied').map(t => {
+                const tableOrdersActive = orders.filter(o => o.tableNumber === t.id && o.status !== 'cancelled');
+                const tcost = tableOrdersActive.reduce((s, o) => s + o.grandTotal, 0);
+
+                return (
+                  <div 
+                    key={t.id}
+                    onClick={() => setSelectedTableId(t.id)}
+                    className={`flex justify-between items-center p-3 rounded-2xl border cursor-pointer transition ${
+                      selectedTableId === t.id
+                        ? 'border-[#0B5CCB] bg-[#0B5CCB]/5'
+                        : 'border-[#101828]/10 bg-gray-50 hover:bg-gray-100'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-extrabold text-xs text-[#101828]">Table {t.id}</p>
+                      <span className={`text-[9px] font-bold uppercase tracking-wider ${
+                        t.status === 'bill_requested' ? 'text-[#FFC857]' : 'text-red-500'
+                      }`}>{t.status.replace('_', ' ')}</span>
+                    </div>
+                    <span className="font-mono text-xs font-black text-[#0B5CCB]">₹{tcost}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
+
         </div>
+      )}
 
-      </div>
+      {/* PAYMENT OPTION MODAL */}
+      {showPaymentModal && (
+        <div className="absolute inset-0 bg-black/60 flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-[#FAF8F3] border border-[#101828]/10 p-6 rounded-[36px] max-w-sm w-full space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center pb-2 border-b">
+              <h4 className="font-extrabold text-sm text-[#101828] uppercase tracking-wider">Select Payment Method</h4>
+              <button 
+                onClick={() => setShowPaymentModal(false)}
+                className="bg-gray-100 hover:bg-gray-200 text-gray-600 p-1.5 rounded-full transition"
+              >
+                <X size={15} />
+              </button>
+            </div>
 
-      {/* Analytics Charts Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter font-sans">
-        
-        {/* Chart 1: Hourly Yield Distribution */}
-        <div className="bg-[#FFFDF9] p-6 rounded-[24px] border border-brand-outline-variant/30 luxury-shadow space-y-4">
-          <div>
-            <h3 className="font-serif text-base font-bold text-[#2C2A28]">ಗಂಟೆಯ ವಿತರಣೆ • Hourly Distribution</h3>
-            <p className="text-xs text-on-brand-variant">Visualise daily volume rush around lunch and diner blocks.</p>
-          </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(['UPI', 'Cash', 'Card', 'Split'] as const).map(method => (
+                <button
+                  key={method}
+                  onClick={() => setPaymentMethod(method)}
+                  className={`py-3 rounded-2xl text-xs font-bold border transition cursor-pointer ${
+                    paymentMethod === method
+                      ? 'bg-[#101828] text-white border-[#101828]'
+                      : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  {method}
+                </button>
+              ))}
+            </div>
 
-          <div className="h-44 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={revenueChartData} margin={{ top: 5, right: 10, left: -25, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ac2471" stopOpacity={0.25}/>
-                    <stop offset="95%" stopColor="#ac2471" stopOpacity={0.0}/>
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="name" stroke="#897179" fontSize={10} tickLine={false} />
-                <YAxis stroke="#897179" fontSize={10} tickLine={false} />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#fffdf9', borderColor: '#ffe6f2', borderRadius: '12px' }}
-                  labelStyle={{ fontWeight: 'bold', fontFamily: 'serif' }}
-                />
-                <Area type="monotone" dataKey="revenue" stroke="#ac2471" strokeWidth={2.5} fillOpacity={1} fill="url(#colorRevenue)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {/* Split billing sub-form */}
+            {paymentMethod === 'Split' && (
+              <div className="bg-white border border-[#101828]/10 p-4 rounded-3xl space-y-2 text-xs">
+                <p className="font-bold border-b pb-1">Split Details</p>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500">Cash Amount</span>
+                  <input
+                    type="number"
+                    value={splitCash}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setSplitCash(val);
+                      setSplitUpi(Math.max(0, tableGrandTotal - val));
+                    }}
+                    className="w-20 bg-gray-50 border border-gray-200 rounded-lg p-1 font-mono text-right"
+                  />
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-500">UPI Amount</span>
+                  <input
+                    type="number"
+                    value={splitUpi}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setSplitUpi(val);
+                      setSplitCash(Math.max(0, tableGrandTotal - val));
+                    }}
+                    className="w-20 bg-gray-50 border border-gray-200 rounded-lg p-1 font-mono text-right"
+                  />
+                </div>
+                <p className="text-[10px] text-gray-400 font-medium">Total: ₹{splitCash + splitUpi} / ₹{tableGrandTotal}</p>
+              </div>
+            )}
+
+            {/* Pay CTA */}
+            <button
+              onClick={handlePayBill}
+              className="w-full bg-[#34C759] hover:opacity-90 text-white font-bold text-xs py-3.5 rounded-2xl shadow-md transition cursor-pointer"
+            >
+              Confirm Settle (Paid)
+            </button>
           </div>
         </div>
+      )}
 
-        {/* Chart 2: Monthly Business Progress */}
-        <div className="bg-[#FFFDF9] p-6 rounded-[24px] border border-brand-outline-variant/30 luxury-shadow space-y-4">
-          <div>
-            <h3 className="font-serif text-base font-bold text-[#2C2A28]">ಮಾಸಿಕ ವ್ಯಾಪಾರ ಬೆಳವಣಿಗೆ • Monthly Business Growth</h3>
-            <p className="text-xs text-on-brand-variant">Consistent season scaling since January Kyoto release.</p>
-          </div>
-
-          <div className="h-44 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthChartData} margin={{ top: 5, right: 10, left: -25, bottom: 0 }}>
-                <XAxis dataKey="name" stroke="#897179" fontSize={10} tickLine={false} />
-                <YAxis stroke="#897179" fontSize={10} tickLine={false} />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#fffdf9', borderColor: '#ffe6f2', borderRadius: '12px' }}
-                  labelStyle={{ fontWeight: 'bold', fontFamily: 'serif' }}
-                />
-                <Bar dataKey="revenue" fill="#ac2471" radius={[8, 8, 0, 0]} maxBarSize={32} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-      </div>
     </div>
   );
 }

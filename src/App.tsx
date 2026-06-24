@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Order, OrderStatus, RestaurantTable, CartItem } from './types';
+import { Order, OrderStatus, RestaurantTable, CartItem, OrderItem } from './types';
 import { INITIAL_TABLES, INITIAL_MENU_ITEMS } from './data';
 import CherryBlossomCanvas from './components/CherryBlossomCanvas';
 import LandingPage from './components/LandingPage';
@@ -13,151 +13,381 @@ import {
   UtensilsCrossed, 
   BarChart3, 
   BookOpen, 
-  Heart, 
-  Info, 
-  Home,
-  Check,
+  HelpCircle,
+  X,
   Zap,
-  DollarSign
+  Activity,
+  Columns
 } from 'lucide-react';
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'landing' | 'demo' | 'about'>('landing');
+  const [demoLayoutMode, setDemoLayoutMode] = useState<'arena' | 'tabs'>('arena');
   const [demoSubView, setDemoSubView] = useState<'menu' | 'kitchen' | 'owner'>('menu');
+  
   const [orders, setOrders] = useState<Order[]>([]);
   const [tables, setTables] = useState<RestaurantTable[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; message: string; type: 'info' | 'success' | 'alert' }[]>([]);
+  
+  // Real-time communication state between Owner Desk -> Guest Menu
+  const [tableDelayMessages, setTableDelayMessages] = useState<{ [tableNumber: number]: string | null }>({});
+  const [tableCancelMessages, setTableCancelMessages] = useState<{ [tableNumber: number]: string | null }>({});
+
   const [showTesterGuide, setShowTesterGuide] = useState<boolean>(true);
 
-  // Initialize with seed data on mount
-  useEffect(() => {
-    setTables(INITIAL_TABLES);
+  // Helper to add toast notifications
+  const addNotification = (message: string, type: 'info' | 'success' | 'alert' = 'info') => {
+    const id = Math.random().toString(36).substring(2, 9);
+    setNotifications(prev => [...prev, { id, message, type }]);
     
-    // Seed initial active kitchen slips for live demonstration
-    const seedOrders: Order[] = [
-      {
-        id: 'o_seed1',
-        tableNumber: 4,
-        items: [
-          { menuItem: INITIAL_MENU_ITEMS[0], quantity: 2, selectedModifiers: ['Oat Milk', 'Standard 100%'], note: 'Extra hot broth' },
-          { menuItem: INITIAL_MENU_ITEMS[5], quantity: 1, note: 'More wasabi please' }
-        ],
-        status: 'pending',
-        createdAt: new Date(Date.now() - 175000).toISOString(), // 3 mins ago
-        total: 31.00
-      },
-      {
-        id: 'o_seed2',
-        tableNumber: 2,
-        items: [
-          { menuItem: INITIAL_MENU_ITEMS[1], quantity: 1, selectedModifiers: ['Standard 100%'] },
-          { menuItem: INITIAL_MENU_ITEMS[3], quantity: 1 }
-        ],
-        status: 'preparing',
-        createdAt: new Date(Date.now() - 325000).toISOString(), // 5 mins ago
-        total: 18.00
-      },
-      {
-        id: 'o_seed3',
-        tableNumber: 5,
-        items: [
-          { menuItem: INITIAL_MENU_ITEMS[8], quantity: 1 }
-        ],
-        status: 'ready',
-        createdAt: new Date(Date.now() - 590000).toISOString(), // 9 mins ago
-        total: 18.00
-      }
-    ];
-    setOrders(seedOrders);
-  }, []);
-
-  const handlePlaceOrder = (cartItems: CartItem[], tableNum: number, note?: string) => {
-    const subtotal = cartItems.reduce((acc, c) => acc + c.menuItem.price * c.quantity, 0);
-    // Add tax and luxury cover fee
-    const tax = subtotal * 0.10;
-    const cover = subtotal * 0.05;
-    const grandTotal = subtotal + tax + cover;
-
-    const newOrder: Order = {
-      id: `order_${Math.random().toString(36).substr(2, 9)}`,
-      tableNumber: tableNum,
-      items: cartItems,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      total: grandTotal,
-      specialInstructions: note
-    };
-
-    setOrders(prev => [...prev, newOrder]);
-    
-    // Update table map status to indicate they are waiting for food
-    setTables(prevTables => 
-      prevTables.map(t => 
-        t.id === tableNum 
-          ? { ...t, status: 'waiting', currentOrderId: newOrder.id } 
-          : t
-      )
-    );
+    // Auto remove toast
+    setTimeout(() => {
+      setNotifications(prev => prev.filter(n => n.id !== id));
+    }, 4500);
   };
 
-  const handleUpdateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
-    setOrders(prevOrders => 
-      prevOrders.map(o => o.id === orderId ? { ...o, status: newStatus } : o)
-    );
+  // Seed data initialization
+  useEffect(() => {
+    setTables(INITIAL_TABLES);
 
-    // Coordinate physical table state with order updates
-    const targetOrder = orders.find(o => o.id === orderId);
-    if (!targetOrder) return;
+    // Seed orders for high fidelity simulation
+    const seedOrders: Order[] = [
+      {
+        id: 'ORD-0042',
+        tableNumber: 12,
+        status: 'pending',
+        createdAt: new Date(Date.now() - 205000).toISOString(), // 3m 25s ago
+        items: [
+          {
+            id: 'item1',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 's1')!, // Veg Gyoza
+            quantity: 2,
+            variant: 'Regular',
+            spiceLevel: 'Mild',
+            addOns: [],
+            round: 1,
+            status: 'pending'
+          },
+          {
+            id: 'item2',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 'r2')!, // Spicy Chicken Ramen
+            quantity: 1,
+            variant: 'Regular',
+            spiceLevel: 'Hot',
+            addOns: [{ name: 'Extra Egg', price: 40 }],
+            note: 'Less Salt',
+            round: 1,
+            status: 'pending'
+          }
+        ],
+        subtotal: 920,
+        gst: 46,
+        grandTotal: 966,
+        tableStatus: 'occupied'
+      },
+      {
+        id: 'ORD-0038',
+        tableNumber: 4,
+        status: 'preparing',
+        createdAt: new Date(Date.now() - 852000).toISOString(), // 14m 12s ago
+        items: [
+          {
+            id: 'item3',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 'r3')!, // Tonkotsu Ramen
+            quantity: 1,
+            variant: 'Regular',
+            spiceLevel: 'Medium',
+            addOns: [],
+            round: 1,
+            status: 'preparing'
+          },
+          {
+            id: 'item4',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 's3')!, // Tempura Prawns
+            quantity: 2,
+            variant: 'Regular',
+            spiceLevel: 'None',
+            addOns: [],
+            round: 1,
+            status: 'preparing'
+          }
+        ],
+        subtotal: 1460,
+        gst: 73,
+        grandTotal: 1533,
+        tableStatus: 'occupied'
+      },
+      {
+        id: 'ORD-0032',
+        tableNumber: 7,
+        status: 'preparing',
+        createdAt: new Date(Date.now() - 1395000).toISOString(), // 23m 15s ago
+        items: [
+          {
+            id: 'item5',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 'r2')!, // Spicy Chicken Ramen
+            quantity: 2,
+            variant: 'Regular',
+            spiceLevel: 'Hot',
+            addOns: [],
+            round: 1,
+            status: 'preparing'
+          }
+        ],
+        subtotal: 960,
+        gst: 48,
+        grandTotal: 1008,
+        tableStatus: 'occupied'
+      },
+      {
+        id: 'ORD-0031',
+        tableNumber: 9,
+        status: 'ready',
+        createdAt: new Date(Date.now() - 480000).toISOString(), // 8m ago
+        items: [
+          {
+            id: 'item6',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 'su1')!, // California Roll
+            quantity: 1,
+            variant: 'Regular',
+            spiceLevel: 'None',
+            addOns: [],
+            round: 1,
+            status: 'ready'
+          },
+          {
+            id: 'item7',
+            menuItem: INITIAL_MENU_ITEMS.find(m => m.id === 'su2')!, // Avocado Maki
+            quantity: 1,
+            variant: 'Regular',
+            spiceLevel: 'None',
+            addOns: [],
+            round: 1,
+            status: 'ready'
+          }
+        ],
+        subtotal: 770,
+        gst: 38,
+        grandTotal: 808,
+        tableStatus: 'occupied'
+      }
+    ];
 
-    setTables(prevTables => 
-      prevTables.map(t => {
-        if (t.id === targetOrder.tableNumber) {
-          if (newStatus === 'preparing') {
-            return { ...t, status: 'dining' }; // Guests have been seated/notified
-          }
-          if (newStatus === 'completed') {
-            return { ...t, status: 'needs-cleaning' }; // Just left table, needs wipe down
-          }
-          return t;
-        }
+    setOrders(seedOrders);
+
+    // Sync seed tables states
+    setTables(prev => 
+      prev.map(t => {
+        if (t.id === 12) return { ...t, status: 'occupied', currentOrderId: 'ORD-0042' };
+        if (t.id === 4) return { ...t, status: 'occupied', currentOrderId: 'ORD-0038' };
+        if (t.id === 7) return { ...t, status: 'occupied', currentOrderId: 'ORD-0032' };
+        if (t.id === 9) return { ...t, status: 'occupied', currentOrderId: 'ORD-0031' };
         return t;
       })
     );
+  }, []);
+
+  // Flow 1: Place order from Guest phone
+  const handlePlaceOrder = (cartItems: CartItem[], tableNum: number) => {
+    // Check if table already has an active order
+    const existingOrderIndex = orders.findIndex(o => o.tableNumber === tableNum && o.status !== 'served' && o.status !== 'cancelled');
+
+    if (existingOrderIndex > -1) {
+      // MULTI-ROUND ORDERING: Append to existing order as Round 2
+      const existingOrder = orders[existingOrderIndex];
+      const newItems: OrderItem[] = cartItems.map((c, i) => ({
+        ...c,
+        id: `item_r2_${Math.random().toString(36).substring(2, 9)}_${i}`,
+        round: 2,
+        status: 'pending'
+      }));
+
+      const updatedItems = [...existingOrder.items, ...newItems];
+      const subtotal = updatedItems.reduce((sum, item) => {
+        let variantMultiplier = 1;
+        if (item.variant === 'Small') variantMultiplier = 0.85;
+        if (item.variant === 'Large') variantMultiplier = 1.25;
+        const addOnsTotal = item.addOns.reduce((aSum, a) => aSum + a.price, 0);
+        return sum + (Math.round(item.menuItem.price * variantMultiplier) + addOnsTotal) * item.quantity;
+      }, 0);
+      const gst = Math.round(subtotal * 0.05);
+      const grandTotal = subtotal + gst;
+
+      setOrders(prev => prev.map(o => o.id === existingOrder.id ? {
+        ...o,
+        items: updatedItems,
+        subtotal,
+        gst,
+        grandTotal,
+        status: 'pending' // reset to pending so kitchen gets notification
+      } : o));
+
+      addNotification(`🍴 Table ${tableNum} placed Round 2 additions!`, 'info');
+    } else {
+      // NEW SESSION: Round 1
+      const orderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+      const orderItems: OrderItem[] = cartItems.map((c, i) => ({
+        ...c,
+        id: `item_r1_${Math.random().toString(36).substring(2, 9)}_${i}`,
+        round: 1,
+        status: 'pending'
+      }));
+
+      const subtotal = orderItems.reduce((sum, item) => {
+        let variantMultiplier = 1;
+        if (item.variant === 'Small') variantMultiplier = 0.85;
+        if (item.variant === 'Large') variantMultiplier = 1.25;
+        const addOnsTotal = item.addOns.reduce((aSum, a) => aSum + a.price, 0);
+        return sum + (Math.round(item.menuItem.price * variantMultiplier) + addOnsTotal) * item.quantity;
+      }, 0);
+      const gst = Math.round(subtotal * 0.05);
+      const grandTotal = subtotal + gst;
+
+      const newOrder: Order = {
+        id: orderId,
+        tableNumber: tableNum,
+        items: orderItems,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        subtotal,
+        gst,
+        grandTotal,
+        tableStatus: 'occupied'
+      };
+
+      setOrders(prev => [...prev, newOrder]);
+      setTables(prev => prev.map(t => t.id === tableNum ? { ...t, status: 'occupied', currentOrderId: orderId } : t));
+      
+      // Clear previous cancel message for this session
+      setTableCancelMessages(prev => ({ ...prev, [tableNum]: null }));
+      addNotification(`🆕 New Order ${orderId} received from Table ${tableNum}!`, 'success');
+    }
   };
 
-  const handleUpdateTableStatus = (tableId: number, newStatus: 'empty' | 'ordering' | 'waiting' | 'dining' | 'needs-cleaning') => {
-    setTables(prev => 
-      prev.map(t => t.id === tableId ? { ...t, status: newStatus } : t)
-    );
+  // Flow 2: Update Order Status (KDS, Waiter, and User Timeline clicks)
+  const handleUpdateOrderStatus = (orderId: string, status: OrderStatus) => {
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
+
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder) return;
+
+    if (status === 'preparing') {
+      setTables(prev => prev.map(t => t.id === targetOrder.tableNumber ? { ...t, status: 'occupied' } : t));
+      addNotification(`🍳 Kitchen started preparing Order ${orderId}`, 'info');
+    } else if (status === 'ready') {
+      addNotification(`🛎️ Order ${orderId} is READY FOR PICKUP!`, 'success');
+    } else if (status === 'served') {
+      setTables(prev => prev.map(t => t.id === targetOrder.tableNumber ? { ...t, status: 'occupied' } : t));
+      addNotification(`🚀 Order ${orderId} served to Table ${targetOrder.tableNumber}`, 'success');
+    }
   };
 
-  const triggerDirectDemoNavigation = (subView?: 'menu' | 'kitchen' | 'owner') => {
+  // Flow 3: Request Bill (Guest side)
+  const handleRequestBill = (tableNum: number) => {
+    setTables(prev => prev.map(t => t.id === tableNum ? { ...t, status: 'bill_requested' } : t));
+    
+    // Sync order state
+    const activeOrder = orders.find(o => o.tableNumber === tableNum && o.status !== 'served' && o.status !== 'cancelled');
+    if (activeOrder) {
+      setOrders(prev => prev.map(o => o.id === activeOrder.id ? { ...o, tableStatus: 'bill_requested' } : o));
+    }
+
+    addNotification(`💰 Table ${tableNum} has requested the bill! Check POS terminal.`, 'alert');
+  };
+
+  // Flow 4: Manager Authenticated Cancellation (KDS side)
+  const handleCancelOrder = (orderId: string, reason: string) => {
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder) return;
+
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o));
+    setTables(prev => prev.map(t => t.id === targetOrder.tableNumber ? { ...t, status: 'free', currentOrderId: undefined } : t));
+    
+    // Pass cancel reason to table so guest phone shows red overlay
+    setTableCancelMessages(prev => ({ ...prev, [targetOrder.tableNumber]: reason }));
+    addNotification(`❌ Order ${orderId} cancelled: ${reason}`, 'alert');
+  };
+
+  // Flow 5: Notify Delay (Owner Desk side)
+  const handleTriggerNotifyDelay = (orderId: string) => {
+    const targetOrder = orders.find(o => o.id === orderId);
+    if (!targetOrder) return;
+
+    const msg = "Your order is taking a little longer than expected. We apologise for the wait.";
+    setTableDelayMessages(prev => ({ ...prev, [targetOrder.tableNumber]: msg }));
+    addNotification(`⚠️ Delay notice dispatched to Table ${targetOrder.tableNumber}`, 'info');
+  };
+
+  // Flow 6: Settle Bill POS Checkout (Owner POS side)
+  const handleSettleBill = (
+    tableNum: number, 
+    paymentMethod: 'UPI' | 'Cash' | 'Card' | 'Split',
+    splitDetails?: { cash: number; upi: number }
+  ) => {
+    const activeOrder = orders.find(o => o.tableNumber === tableNum && o.status !== 'served' && o.status !== 'cancelled');
+    if (!activeOrder) return;
+
+    // Mark order status as served (representing paid & closed in history)
+    setOrders(prev => prev.map(o => o.id === activeOrder.id ? { ...o, status: 'served', tableStatus: 'empty' } : o));
+    
+    // Set table to cleaning
+    setTables(prev => prev.map(t => t.id === tableNum ? { ...t, status: 'cleaning', currentOrderId: undefined } : t));
+
+    // Clear messages
+    setTableDelayMessages(prev => ({ ...prev, [tableNum]: null }));
+    setTableCancelMessages(prev => ({ ...prev, [tableNum]: null }));
+
+    const settleMethodText = paymentMethod === 'Split' && splitDetails 
+      ? `Split (Cash ₹${splitDetails.cash} + UPI ₹${splitDetails.upi})` 
+      : paymentMethod;
+
+    addNotification(`✅ Table ${tableNum} bill settled via ${settleMethodText}! Total: ₹${activeOrder.grandTotal}`, 'success');
+  };
+
+  const handleUpdateTableStatus = (tableId: number, status: RestaurantTable['status']) => {
+    setTables(prev => prev.map(t => t.id === tableId ? { ...t, status } : t));
+    
+    if (status === 'free') {
+      // Clear associated messages and order links
+      setTables(prev => prev.map(t => t.id === tableId ? { ...t, currentOrderId: undefined } : t));
+      setTableDelayMessages(prev => ({ ...prev, [tableId]: null }));
+      setTableCancelMessages(prev => ({ ...prev, [tableId]: null }));
+      addNotification(`🧹 Table ${tableId} is cleared and ready for new guests.`, 'info');
+    }
+  };
+
+  const handleNavigateToDemo = (subView?: 'menu' | 'kitchen' | 'owner') => {
     setCurrentTab('demo');
     if (subView) {
       setDemoSubView(subView);
     }
   };
 
+  // Get active order id for Table 12 (primary guest table in demo)
+  const table12ActiveOrder = orders.find(o => o.tableNumber === 12 && o.status !== 'served' && o.status !== 'cancelled');
+  const table12ActiveOrderId = table12ActiveOrder ? table12ActiveOrder.id : null;
+
   return (
-    <div className="min-h-screen bg-brand-bg paper-grain flex flex-col relative">
+    <div className="min-h-screen bg-[#FAF8F3] flex flex-col relative text-[#101828]">
       
-      {/* Decorative Morning Gradient canvas background */}
+      {/* Dynamic leaf & gold canvas background */}
       <CherryBlossomCanvas />
 
-      {/* Styled Top Header */}
-      <header className="sticky top-0 w-full z-50 bg-brand-bg/85 backdrop-blur-md border-b border-brand-outline-variant/30 select-none">
+      {/* Main Top Header Navigation */}
+      <header className="sticky top-0 w-full z-50 bg-[#FAF8F3]/85 backdrop-blur-md border-b border-[#101828]/10 select-none">
         <div className="flex justify-between items-center max-w-[1280px] mx-auto px-6 md:px-16 h-20">
           
           {/* Logo */}
           <button 
             onClick={() => setCurrentTab('landing')}
-            className="flex items-center gap-2 text-left cursor-pointer group"
+            className="flex items-center gap-2.5 text-left cursor-pointer group"
           >
-            <div className="w-10 h-10 rounded-full bg-brand-pink-glow border border-brand-outline-variant/40 flex items-center justify-center text-primary-brand group-hover:bg-[#ffe6f2] transition">
-              <Sprout className="text-primary-brand text-2xl" size={20} />
+            <div className="w-10 h-10 rounded-full bg-[#0B5CCB]/10 border border-[#0B5CCB]/20 flex items-center justify-center text-[#0B5CCB] group-hover:bg-[#0B5CCB]/15 transition">
+              <Sprout size={20} />
             </div>
             <div>
-              <span className="font-serif text-2xl font-black italic text-primary-brand block leading-none">RestOS</span>
-              <span className="text-[10px] text-zinc-400 block tracking-widest font-sans font-bold leading-none uppercase mt-0.5">Hospitality Zen</span>
+              <span className="font-display font-black text-2xl tracking-tight text-[#101828] block leading-none">RestOS</span>
+              <span className="text-[10px] text-gray-400 block tracking-widest font-bold uppercase mt-0.5">Unified Atrium</span>
             </div>
           </button>
 
@@ -165,256 +395,283 @@ export default function App() {
           <nav className="hidden md:flex gap-8 items-center h-full">
             <button 
               onClick={() => setCurrentTab('landing')}
-              className={`font-sans font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
+              className={`font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
                 currentTab === 'landing' 
-                  ? 'text-primary-brand border-b-2 border-primary-brand py-2' 
-                  : 'text-on-brand-variant hover:text-primary-brand py-2'
+                  ? 'text-[#0B5CCB] border-b-2 border-[#0B5CCB] py-2' 
+                  : 'text-gray-500 hover:text-[#0B5CCB] py-2'
               }`}
             >
               Overview
             </button>
             <button 
               onClick={() => setCurrentTab('about')}
-              className={`font-sans font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
+              className={`font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
                 currentTab === 'about' 
-                  ? 'text-primary-brand border-b-2 border-primary-brand py-2' 
-                  : 'text-on-brand-variant hover:text-primary-brand py-2'
+                  ? 'text-[#0B5CCB] border-b-2 border-[#0B5CCB] py-2' 
+                  : 'text-gray-500 hover:text-[#0B5CCB] py-2'
               }`}
             >
               About Us
             </button>
             <button 
-              onClick={() => {
-                setCurrentTab('demo');
-                setDemoSubView('menu');
-              }}
-              className={`font-sans font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
-                currentTab === 'demo' && demoSubView === 'menu'
-                  ? 'text-primary-brand border-b-2 border-primary-brand py-2' 
-                  : 'text-on-brand-variant hover:text-primary-brand py-2'
+              onClick={() => handleNavigateToDemo('menu')}
+              className={`font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
+                currentTab === 'demo'
+                  ? 'text-[#0B5CCB] py-2' 
+                  : 'text-gray-500 hover:text-[#0B5CCB] py-2'
               }`}
             >
-              Guest Ordering
-            </button>
-            <button 
-              onClick={() => {
-                setCurrentTab('demo');
-                setDemoSubView('kitchen');
-              }}
-              className={`font-sans font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
-                currentTab === 'demo' && demoSubView === 'kitchen'
-                  ? 'text-primary-brand border-b-2 border-primary-brand py-2' 
-                  : 'text-on-brand-variant hover:text-primary-brand py-2'
-              }`}
-            >
-              Kitchen slips (KDS)
-            </button>
-            <button 
-              onClick={() => {
-                setCurrentTab('demo');
-                setDemoSubView('owner');
-              }}
-              className={`font-sans font-semibold text-xs uppercase tracking-widest cursor-pointer transition ${
-                currentTab === 'demo' && demoSubView === 'owner'
-                  ? 'text-primary-brand border-b-2 border-primary-brand py-2' 
-                  : 'text-on-brand-variant hover:text-primary-brand py-2'
-              }`}
-            >
-              Owner Desk
+              Live Playground
             </button>
           </nav>
 
           {/* Call-to-action */}
           <button 
-            onClick={() => {
-              setCurrentTab('demo');
-              setDemoSubView('menu');
-            }}
-            className="bg-primary-brand hover:opacity-95 text-white font-serif font-black px-6 py-3 rounded-full text-xs tracking-wider bounce-effect cursor-pointer"
+            onClick={() => handleNavigateToDemo('menu')}
+            className="bg-[#0B5CCB] hover:opacity-95 text-white font-extrabold px-6 py-3 rounded-2xl text-xs tracking-wider bounce-effect cursor-pointer"
           >
             Start Operations Live
           </button>
         </div>
       </header>
 
-      {/* Main Body */}
+      {/* Main Body Content */}
       <main className="flex-1 max-w-[1280px] w-full mx-auto px-6 md:px-16 py-8 relative z-20">
         
         {currentTab === 'landing' ? (
-          <LandingPage onNavigateToDemo={triggerDirectDemoNavigation} />
+          <LandingPage onNavigateToDemo={handleNavigateToDemo} />
         ) : currentTab === 'about' ? (
           <AboutUsPage />
         ) : (
+          /* Live operations arena */
           <div className="space-y-6">
             
             {/* Live Synchronized Hub Controller */}
-            <div className="bg-brand-surface border border-brand-outline-variant/35 rounded-3xl p-4 md:p-6 luxury-shadow relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4 select-none">
+            <div className="bg-white border border-[#101828]/10 rounded-3xl p-5 md:p-6 luxury-shadow flex flex-col md:flex-row md:items-center justify-between gap-5 select-none relative overflow-hidden">
               <div className="space-y-1">
-                <div className="flex items-center gap-1.5 bg-[#ffe6f2] border border-brand-outline-variant/30 py-1 px-3 rounded-full w-max">
-                  <Zap size={11} className="text-primary-brand animate-pulse" />
-                  <span className="text-[10px] text-primary-brand font-bold uppercase tracking-widest font-sans">Dynamic Demo Hub</span>
+                <div className="flex items-center gap-1.5 bg-[#0B5CCB]/10 border border-[#0B5CCB]/15 py-1 px-3 rounded-full w-max">
+                  <Zap size={11} className="text-[#0B5CCB] animate-pulse" />
+                  <span className="text-[10px] text-[#0B5CCB] font-extrabold uppercase tracking-widest">Dynamic Sync Engine</span>
                 </div>
-                <h3 className="font-serif font-black text-xl text-on-brand-surface">RestOS Interactive Operations Flow</h3>
-                <p className="text-xs text-on-brand-variant max-w-2xl leading-relaxed">
-                  Toggle roles below in real-time. Slips pushed from the <strong>Customer Menu</strong> land instantly in the <strong>Kitchen Board</strong>, which triggers real cash yield updates inside the <strong>Owner Console</strong> when served completed!
+                <h3 className="font-display font-black text-xl text-[#101828] tracking-tight">RestOS Interactive Operations Arena</h3>
+                <p className="text-xs text-gray-500 max-w-2xl leading-relaxed font-medium">
+                  Toggle layouts below. You can view all three systems **side-by-side in the Connected Arena** (highly recommended for desktop) or focus on single screens.
                 </p>
               </div>
 
-              {/* Sub-Switch Buttons */}
-              <div className="flex flex-wrap gap-2 shrink-0 font-sans">
+              {/* Mode Selectors */}
+              <div className="flex gap-2 shrink-0">
                 <button
-                  onClick={() => setDemoSubView('menu')}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-all-custom ${
-                    demoSubView === 'menu' 
-                      ? 'bg-primary-brand text-white shadow-md scale-102' 
-                      : 'bg-[#f2ede9] hover:bg-neutral-100 text-on-brand-variant'
+                  onClick={() => setDemoLayoutMode('arena')}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-xs font-bold cursor-pointer transition-all-custom ${
+                    demoLayoutMode === 'arena' 
+                      ? 'bg-[#101828] text-white shadow-md' 
+                      : 'bg-gray-150 hover:bg-gray-200 text-gray-700'
                   }`}
                 >
-                  <Smartphone size={14} />
-                  <span>1. Customer Menu</span>
+                  <Columns size={13} />
+                  <span>Connected Arena</span>
                 </button>
                 <button
-                  onClick={() => setDemoSubView('kitchen')}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-all-custom ${
-                    demoSubView === 'kitchen' 
-                      ? 'bg-primary-brand text-white shadow-md scale-102' 
-                      : 'bg-[#f2ede9] hover:bg-neutral-100 text-on-brand-variant'
+                  onClick={() => setDemoLayoutMode('tabs')}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-xs font-bold cursor-pointer transition-all-custom ${
+                    demoLayoutMode === 'tabs' 
+                      ? 'bg-[#101828] text-white shadow-md' 
+                      : 'bg-gray-150 hover:bg-gray-200 text-gray-700'
                   }`}
                 >
-                  <UtensilsCrossed size={14} />
-                  <span>2. Kitchen slips (KDS)</span>
-                </button>
-                <button
-                  onClick={() => setDemoSubView('owner')}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-all-custom ${
-                    demoSubView === 'owner' 
-                      ? 'bg-primary-brand text-white shadow-md scale-102' 
-                      : 'bg-[#f2ede9] hover:bg-neutral-100 text-on-brand-variant'
-                  }`}
-                >
-                  <BarChart3 size={14} />
-                  <span>3. Owner Analytics</span>
+                  <Smartphone size={13} />
+                  <span>Isolated Terminals</span>
                 </button>
               </div>
             </div>
 
-            {/* Sub-view Rendering */}
-            <div className="animate-fade-in relative">
-              {demoSubView === 'menu' && (
-                <div className="space-y-6">
-                  {/* Small tester instructions */}
-                  <div className="bg-brand-container-low border border-brand-outline-variant/30 p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs leading-relaxed select-none">
-                    <p className="text-on-brand-variant">
-                      💡 <strong>Stall Simulator</strong>: You are viewing a premium guests table menu. Select standard modifiers (sweetness level, organic milk styles) and press <strong>Review Cart</strong> inside the smartphone, then submit the order to watch it synchronize with the cooking streams!
-                    </p>
-                    <button 
-                      onClick={() => setDemoSubView('kitchen')}
-                      className="text-[#ac2471] font-bold hover:underline whitespace-nowrap"
-                    >
-                      Check Kitchen Board →
-                    </button>
+            {/* TAB SELECTORS FOR ISOLATED TABS MODE */}
+            {demoLayoutMode === 'tabs' && (
+              <div className="flex gap-1.5 bg-[#101828]/5 p-1 rounded-2xl max-w-md">
+                {[
+                  { id: 'menu', label: '1. Customer Phone' },
+                  { id: 'kitchen', label: '2. Kitchen Monitor (KDS)' },
+                  { id: 'owner', label: '3. Owner POS Desk' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setDemoSubView(tab.id as any)}
+                    className={`flex-1 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer text-center ${
+                      demoSubView === tab.id
+                        ? 'bg-[#0B5CCB] text-white shadow-sm'
+                        : 'text-gray-600 hover:text-[#0B5CCB]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* RENDER MODE A: CONNECTED ARENA (3-Column Layout on Desktop) */}
+            {demoLayoutMode === 'arena' ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                
+                {/* Column 1: Customer Phone Mockup (lg:col-span-3.5) */}
+                <div className="lg:col-span-4 flex flex-col space-y-4 items-center">
+                  <div className="text-center">
+                    <span className="text-[10px] uppercase font-extrabold tracking-wider text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">Terminal 1</span>
+                    <h4 className="font-display font-black text-sm text-[#101828] mt-1">Guest Ordering App</h4>
                   </div>
-                  
-                  <CustomerMenuView 
-                    onPlaceOrder={handlePlaceOrder} 
-                    activeOrders={orders}
+                  <CustomerMenuView
+                    activeOrderId={table12ActiveOrderId}
+                    orders={orders}
+                    onPlaceOrder={handlePlaceOrder}
+                    onRequestBill={handleRequestBill}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    tableNumber={12}
+                    delayMessage={tableDelayMessages[12] || null}
+                    onClearDelayMessage={() => setTableDelayMessages(prev => ({ ...prev, 12: null }))}
+                    onCancelReceived={tableCancelMessages[12] || null}
+                    onClearCancelMessage={() => setTableCancelMessages(prev => ({ ...prev, 12: null }))}
                   />
                 </div>
-              )}
 
-              {demoSubView === 'kitchen' && (
-                <div className="space-y-6">
-                  {/* Small kitchen instructions */}
-                  <div className="bg-brand-container-low border border-brand-outline-variant/30 p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs leading-relaxed select-none">
-                    <p className="text-on-brand-variant">
-                      🧑‍🍳 <strong>Cooking coordinator</strong>: View and accept culinary requests. Press <strong>ಅಡುಗೆ ಪ್ರಾರಂಭಿಸಿ (Ignite Cook)</strong>, then <strong>ಸಿದ್ಧವಾಗಿದೆ (Plated)</strong>, and finally click <strong>ಬಡಿಸಲಾಗಿದೆ (Delivered)</strong> to mark the bill paid and trigger database financial updates.
-                    </p>
-                    <button 
-                      onClick={() => setDemoSubView('owner')}
-                      className="text-[#ac2471] font-bold hover:underline whitespace-nowrap"
-                    >
-                      Open Owner Analytics →
-                    </button>
+                {/* Column 2: Kitchen Display System (lg:col-span-4) */}
+                <div className="lg:col-span-4 flex flex-col space-y-4">
+                  <div className="text-center">
+                    <span className="text-[10px] uppercase font-extrabold tracking-wider text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">Terminal 2</span>
+                    <h4 className="font-display font-black text-sm text-[#101828] mt-1">Kitchen Monitor (KDS)</h4>
                   </div>
-
-                  <KitchenDisplaySystem 
-                    orders={orders} 
-                    onUpdateStatus={handleUpdateOrderStatus} 
+                  <KitchenDisplaySystem
+                    orders={orders}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onCancelOrder={handleCancelOrder}
                   />
                 </div>
-              )}
 
-              {demoSubView === 'owner' && (
-                <div className="space-y-6">
-                  {/* Small database instructions */}
-                  <div className="bg-brand-container-low border border-brand-outline-variant/30 p-4 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs leading-relaxed select-none">
-                    <p className="text-on-brand-variant">
-                      📊 <strong>Manager Seat</strong>: Inspect real-time analytical cash yield graphs, popular dishes, active seating loads, and physical table states. Clear table cleaning tasks manually by clicking active Table Map stalls.
-                    </p>
-                    <button 
-                      onClick={() => setDemoSubView('menu')}
-                      className="text-[#ac2471] font-bold hover:underline whitespace-nowrap font-sans"
-                    >
-                      Go back to Guest Menu & Order more delicacies →
-                    </button>
+                {/* Column 3: Owner Analytics & POS (lg:col-span-4.5) */}
+                <div className="lg:col-span-4 flex flex-col space-y-4">
+                  <div className="text-center">
+                    <span className="text-[10px] uppercase font-extrabold tracking-wider text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">Terminal 3</span>
+                    <h4 className="font-display font-black text-sm text-[#101828] mt-1">Owner Command & POS</h4>
                   </div>
-
-                  <OwnerDashboard 
-                    orders={orders} 
-                    tables={tables} 
+                  <OwnerDashboard
+                    orders={orders}
+                    tables={tables}
                     onUpdateTableStatus={handleUpdateTableStatus}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onTriggerNotifyDelay={handleTriggerNotifyDelay}
+                    onSettleBill={handleSettleBill}
                   />
                 </div>
-              )}
-            </div>
+
+              </div>
+            ) : (
+              /* RENDER MODE B: ISOLATED TABS VIEW */
+              <div className="animate-fade-in">
+                {demoSubView === 'menu' && (
+                  <div className="flex flex-col items-center py-4">
+                    <CustomerMenuView
+                      activeOrderId={table12ActiveOrderId}
+                      orders={orders}
+                      onPlaceOrder={handlePlaceOrder}
+                      onRequestBill={handleRequestBill}
+                      onUpdateOrderStatus={handleUpdateOrderStatus}
+                      tableNumber={12}
+                      delayMessage={tableDelayMessages[12] || null}
+                      onClearDelayMessage={() => setTableDelayMessages(prev => ({ ...prev, 12: null }))}
+                      onCancelReceived={tableCancelMessages[12] || null}
+                      onClearCancelMessage={() => setTableCancelMessages(prev => ({ ...prev, 12: null }))}
+                    />
+                  </div>
+                )}
+
+                {demoSubView === 'kitchen' && (
+                  <KitchenDisplaySystem
+                    orders={orders}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onCancelOrder={handleCancelOrder}
+                  />
+                )}
+
+                {demoSubView === 'owner' && (
+                  <OwnerDashboard
+                    orders={orders}
+                    tables={tables}
+                    onUpdateTableStatus={handleUpdateTableStatus}
+                    onUpdateOrderStatus={handleUpdateOrderStatus}
+                    onTriggerNotifyDelay={handleTriggerNotifyDelay}
+                    onSettleBill={handleSettleBill}
+                  />
+                )}
+              </div>
+            )}
 
           </div>
         )}
       </main>
 
-      {/* Global Interactive Float Instruction Guide */}
+      {/* Floating Instructions Box */}
       {showTesterGuide && (
-        <div className="fixed bottom-4 left-4 z-50 max-w-xs md:max-w-sm bg-[#FAF7F2] border-2 border-primary-brand/35 p-4 rounded-2xl luxury-shadow flex gap-3 text-xs animate-slide-up leading-relaxed shadow-xl select-none">
-          <div className="w-5 h-5 rounded-full bg-primary-brand/10 text-primary-brand font-bold flex items-center justify-center shrink-0">
-            !
+        <div className="fixed bottom-4 left-4 z-50 max-w-xs md:max-w-sm bg-[#FAF8F3] border border-[#101828]/15 p-4 rounded-3xl luxury-shadow flex gap-3 text-xs animate-slide-up leading-relaxed shadow-xl select-none">
+          <div className="w-5 h-5 rounded-full bg-[#0B5CCB]/15 text-[#0B5CCB] font-bold flex items-center justify-center shrink-0">
+            i
           </div>
           <div className="space-y-2">
             <div>
-              <h4 className="font-serif font-black text-on-brand-surface leading-none">Kyoto Demo Instructions</h4>
-              <p className="text-[10.5px] text-zinc-500 mt-1">This app is a fully active, end-to-end synchronized restaurant simulation:</p>
+              <h4 className="font-display font-black text-[#101828] leading-none">RestOS Operations Guide</h4>
+              <p className="text-[10px] text-gray-500 mt-1 font-medium">This app simulates a synchronized restaurant ecosystem:</p>
             </div>
-            <ul className="list-decimal list-inside space-y-1 text-zinc-600 pl-0.5">
-              <li>Place an order inside the <strong>Customer digital menu</strong> (Table 2 is selected).</li>
-              <li>Go to the <strong>Kitchen slips board</strong> and transition the order to preparing and done.</li>
-              <li>Check the <strong>Owner desk</strong> to see total yields and table occupancy updates!</li>
+            <ul className="list-decimal list-inside space-y-1 text-gray-600 pl-0.5 font-medium">
+              <li>Open the <strong>Guest menu</strong> (left phone) and place an order.</li>
+              <li>Accept, cook, or advance it inside the <strong>Kitchen monitor</strong> (middle).</li>
+              <li>Checkout/settle split cash bills in the <strong>POS Desk</strong> (right) to increase revenue!</li>
             </ul>
             <button 
               onClick={() => setShowTesterGuide(false)}
-              className="text-primary-brand font-bold hover:underline block pt-1 cursor-pointer"
+              className="text-[#0B5CCB] font-extrabold hover:underline block pt-1 cursor-pointer"
             >
-              Understood, let me explore [Close]
+              Understood, let's play [Close]
             </button>
           </div>
         </div>
       )}
 
-      {/* Styled Footer */}
-      <footer className="bg-white/90 border-t border-brand-outline-variant/30 z-20">
+      {/* FLOAT NOTIFICATION TOAST BOX */}
+      <div className="fixed top-24 right-6 z-50 space-y-2.5 max-w-sm pointer-events-none select-none">
+        {notifications.map(n => {
+          let badgeColor = 'bg-white border-gray-200';
+          if (n.type === 'success') badgeColor = 'bg-white border-[#34C759]/40';
+          if (n.type === 'alert') badgeColor = 'bg-white border-[#FF5A5F]/40';
+
+          return (
+            <div 
+              key={n.id} 
+              className={`p-3.5 rounded-2xl border luxury-shadow flex items-center gap-2.5 text-xs font-bold animate-slide-up pointer-events-auto ${badgeColor}`}
+            >
+              <span className={`w-2 h-2 rounded-full ${
+                n.type === 'success' ? 'bg-[#34C759]' : n.type === 'alert' ? 'bg-[#FF5A5F]' : 'bg-[#0B5CCB]'
+              }`}></span>
+              <p className="text-gray-700 leading-snug">{n.message}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Footer */}
+      <footer className="bg-white border-t border-[#101828]/10 z-20">
         <div className="max-w-[1280px] mx-auto px-6 md:px-16 py-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
           <div className="space-y-1 select-none">
-            <span className="font-serif italic font-bold text-primary-brand">RestOS</span>
-            <p className="text-zinc-400 text-xs font-sans">
-              © 2026 RestOS Corporation. All rights reserved. Crafted for the hospitality of tomorrow.
+            <span className="font-display font-black text-lg text-[#0B5CCB]">RestOS</span>
+            <p className="text-gray-400 text-xs font-medium">
+              © 2026 RestOS Systems. All rights reserved. Crafted for premium restaurant operations.
             </p>
-            <p className="text-zinc-400 text-xs font-sans mt-1">
+            <p className="text-gray-400 text-xs font-semibold mt-1">
               Contact: John Doe | johndoe@example.com
             </p>
           </div>
           <div className="flex flex-wrap gap-x-8 gap-y-2">
-            <button onClick={() => setCurrentTab('landing')} className="text-xs text-zinc-500 hover:text-primary-brand transition underline cursor-pointer">Philosophy</button>
-            <button onClick={() => { setCurrentTab('demo'); setDemoSubView('menu'); }} className="text-xs text-zinc-500 hover:text-primary-brand transition underline cursor-pointer">Menu Demo</button>
-            <button onClick={() => { setCurrentTab('demo'); setDemoSubView('kitchen'); }} className="text-xs text-zinc-500 hover:text-primary-brand transition underline cursor-pointer">Kitchen slips</button>
-            <button onClick={() => { setCurrentTab('demo'); setDemoSubView('owner'); }} className="text-xs text-zinc-500 hover:text-primary-brand transition underline cursor-pointer">Management Center</button>
+            <button onClick={() => setCurrentTab('landing')} className="text-xs text-gray-500 hover:text-[#0B5CCB] transition underline cursor-pointer">Philosophy</button>
+            <button onClick={() => handleNavigateToDemo('menu')} className="text-xs text-gray-500 hover:text-[#0B5CCB] transition underline cursor-pointer">Guest App</button>
+            <button onClick={() => handleNavigateToDemo('kitchen')} className="text-xs text-gray-500 hover:text-[#0B5CCB] transition underline cursor-pointer">Kitchen Board</button>
+            <button onClick={() => handleNavigateToDemo('owner')} className="text-xs text-gray-500 hover:text-[#0B5CCB] transition underline cursor-pointer">POS Dashboard</button>
           </div>
         </div>
       </footer>

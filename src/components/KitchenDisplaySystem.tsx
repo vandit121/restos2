@@ -1,374 +1,335 @@
-import { useEffect, useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Order, OrderStatus } from '../types';
 import { 
-  Flame, 
-  UtensilsCrossed, 
-  Check, 
-  AlertCircle, 
-  Bell, 
   Clock, 
-  User, 
-  Compass, 
-  Play, 
-  Award,
-  Archive,
-  CheckCircle
+  Flame, 
+  Check, 
+  X, 
+  AlertTriangle, 
+  Bell, 
+  ShieldAlert,
+  Play,
+  CheckCircle,
+  AlertCircle
 } from 'lucide-react';
 
 interface KitchenDisplaySystemProps {
   orders: Order[];
-  onUpdateStatus: (orderId: string, newStatus: OrderStatus) => void;
+  onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onCancelOrder: (orderId: string, reason: string) => void;
 }
 
-export default function KitchenDisplaySystem({ orders, onUpdateStatus }: KitchenDisplaySystemProps) {
-  // We want to calculate running elapsed time
-  const [now, setNow] = useState<number>(Date.now());
+export default function KitchenDisplaySystem({
+  orders,
+  onUpdateOrderStatus,
+  onCancelOrder
+}: KitchenDisplaySystemProps) {
+  const [currentTime, setCurrentTime] = useState(new Date());
+  
+  // Cancel Flow State
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [managerPin, setManagerPin] = useState('');
+  const [cancelReason, setCancelReason] = useState('Item unavailable');
+  const [pinError, setPinError] = useState(false);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  const playChime = (frequency: number, type: OscillatorType = 'sine') => {
+  const playSound = (freq: number, type: OscillatorType = 'sine', duration: number = 0.3) => {
     try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gainNode = audioCtx.createGain();
-      
+      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(frequency, audioCtx.currentTime);
-      gainNode.gain.setValueAtTime(0.05, audioCtx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 1.2);
-      
-      osc.connect(gainNode);
-      gainNode.connect(audioCtx.destination);
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
       osc.start();
-      osc.stop(audioCtx.currentTime + 1.2);
+      osc.stop(ctx.currentTime + duration);
     } catch (e) {
-      // Ignored if browser blocks audio
+      // AudioContext blocked
     }
   };
 
-  const notifyPrepare = (orderId: string) => {
-    playChime(587.33, 'triangle'); // D5 note
-    onUpdateStatus(orderId, 'preparing');
+  const handleAccept = (orderId: string) => {
+    playSound(440, 'triangle', 0.2); // A4 note
+    onUpdateOrderStatus(orderId, 'preparing');
   };
 
-  const notifyReady = (orderId: string) => {
-    playChime(659.25, 'sine'); // E5 note
-    onUpdateStatus(orderId, 'ready');
+  const handleSetReady = (orderId: string) => {
+    // Double chime for readiness
+    playSound(523.25, 'sine', 0.15); // C5
+    setTimeout(() => playSound(659.25, 'sine', 0.3), 120); // E5
+    onUpdateOrderStatus(orderId, 'ready');
   };
 
-  const notifyComplete = (orderId: string) => {
-    playChime(880.00, 'sine'); // A5 double chime of success
-    setTimeout(() => playChime(1046.50, 'sine'), 150); // C6 note
-    onUpdateStatus(orderId, 'completed');
+  const handleStartCancel = (orderId: string) => {
+    setCancellingOrderId(orderId);
+    setManagerPin('');
+    setPinError(false);
   };
 
-  const filterByStatus = (statuses: OrderStatus[]) => {
-    return orders.filter(order => statuses.includes(order.status));
+  const handleSubmitCancel = () => {
+    if (managerPin === '1234') {
+      if (cancellingOrderId) {
+        onCancelOrder(cancellingOrderId, cancelReason);
+        playSound(220, 'sawtooth', 0.4); // low buzz
+      }
+      setCancellingOrderId(null);
+      setPinError(false);
+    } else {
+      setPinError(true);
+      playSound(150, 'square', 0.3); // bad buzz
+    }
   };
 
-  const getElapsedTime = (createdAt: string) => {
-    const createdTime = new Date(createdAt).getTime();
-    const diff = Math.max(0, now - createdTime);
-    const m = Math.floor(diff / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-    return `${m}:${s.toString().padStart(2, '0')}`;
+  // Helper to calculate order age / timer
+  const getOrderTimerStr = (createdAt: string) => {
+    const start = new Date(createdAt).getTime();
+    const now = currentTime.getTime();
+    const diff = Math.max(0, now - start);
+    const mins = Math.floor(diff / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
   const getTimerColor = (createdAt: string) => {
-    const createdTime = new Date(createdAt).getTime();
-    const diff = now - createdTime;
-    if (diff > 480000) return 'text-red-600 bg-red-50 border-red-200 animate-pulse'; // 8 mins - Delay!
-    if (diff > 240000) return 'text-amber-600 bg-amber-50 border-amber-200'; // 4 mins - Slow
-    return 'text-primary-brand bg-brand-pink-glow/30 border-brand-outline-variant/30';
+    const start = new Date(createdAt).getTime();
+    const diff = currentTime.getTime() - start;
+    if (diff > 900000) return 'text-[#FF5A5F]'; // > 15 mins (Red alert)
+    if (diff > 600000) return 'text-[#FFC857]'; // > 10 mins (Yellow warning)
+    return 'text-[#34C759]'; // < 10 mins (Green okay)
   };
 
-  const pendingOrders = filterByStatus(['pending']);
-  const preparingOrders = filterByStatus(['preparing']);
-  const readyOrders = filterByStatus(['ready']);
-  const archivableOrders = filterByStatus(['completed']);
+  const activeOrdersCount = orders.filter(o => o.status !== 'served' && o.status !== 'cancelled').length;
+
+  const newOrders = orders.filter(o => o.status === 'pending');
+  const preparingOrders = orders.filter(o => o.status === 'preparing');
+  const readyOrders = orders.filter(o => o.status === 'ready');
 
   return (
-    <div className="space-y-6 pt-2">
-      {/* KDS Header Banner */}
-      <div className="bg-[#2C2A28] text-white p-5 rounded-[24px] flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border border-[#fffdf91a] shadow-md relative overflow-hidden">
-        {/* Subtle glowing light */}
-        <div className="absolute top-0 right-0 w-32 h-32 bg-primary-brand/20 blur-3xl rounded-full"></div>
-        <div className="space-y-1 z-10">
+    <div className="w-full bg-[#101828] text-white p-6 rounded-[32px] border border-white/5 flex flex-col font-sans select-none overflow-hidden relative">
+      
+      {/* KDS Monitor Header */}
+      <div className="flex justify-between items-center border-b border-white/10 pb-4 mb-5 flex-wrap gap-4">
+        <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block"></span>
-            <span className="text-[10px] uppercase tracking-wider font-semibold font-mono text-zinc-300">Live Operation Stream</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-[#FF5A5F] animate-ping"></span>
+            <h3 className="font-extrabold text-xl tracking-tight uppercase">Kitchen Display System (KDS)</h3>
           </div>
-          <h2 className="font-serif text-2xl font-bold tracking-tight">ಕೇಂದ್ರ KDS ನಿಲ್ದಾಣ • Central KDS Station</h2>
-          <p className="text-xs text-zinc-400">Direct coordinate flow from Guest QR requests to the Culinary Prep Line.</p>
+          <p className="text-xs text-gray-400">
+            Today's Orders • <span className="text-[#34C759] font-bold">{activeOrdersCount} Active</span>
+          </p>
         </div>
-        <div className="flex items-center gap-3 z-10 font-mono text-xs text-zinc-300 shrink-0 bg-white/10 px-4 py-2.5 rounded-xl border border-white/10">
-          <Clock size={14} className="text-primary-container" />
-          <span>Kyoto Time: {new Date().toLocaleTimeString()}</span>
-          <span className="text-zinc-500 font-bold">|</span>
-          <span className="text-emerald-400 font-bold font-mono">ONLINE</span>
+
+        {/* Clock & Status */}
+        <div className="flex items-center gap-4 bg-white/5 px-4 py-2 rounded-2xl border border-white/10">
+          <div className="flex items-center gap-1.5 font-mono text-sm text-gray-300">
+            <Clock size={14} className="text-[#FAF8F3]/60" />
+            <span>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+          </div>
+          <span className="text-white/20">|</span>
+          <span className="text-[10px] bg-[#34C759]/10 text-[#34C759] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider">
+            Online
+          </span>
         </div>
       </div>
 
-      {/* Grid Columns */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-gutter">
+      {/* Grid of Monitor Columns */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[480px]">
         
-        {/* Column 1: Received / Pending Queue */}
-        <div className="bg-[#FAF7F2] p-5 rounded-[24px] border border-brand-outline-variant/50 space-y-4 shadow-sm">
-          <div className="flex justify-between items-center border-b border-brand-outline-variant/30 pb-3">
+        {/* Column 1: NEW ORDERS (lg:col-span-5) */}
+        <div className="lg:col-span-5 bg-white/5 p-4 rounded-3xl border border-white/5 flex flex-col space-y-4">
+          <div className="flex justify-between items-center border-b border-white/10 pb-2">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center text-[#2C2A28]">
-                <Bell size={15} />
-              </div>
-              <div>
-                <h3 className="font-serif text-base font-bold text-[#2C2A28]">ಹೊಸ ಆದೇಶಗಳು (New Stream)</h3>
-                <p className="text-[10px] text-zinc-500">Awaiting kitchen ignition</p>
-              </div>
+              <Bell size={16} className="text-[#0B5CCB]" />
+              <h4 className="font-extrabold text-sm uppercase tracking-wider">New Orders</h4>
             </div>
-            <span className="font-mono text-xs font-bold bg-[#2C2A28] text-white py-0.5 px-2.5 rounded-full">
-              {pendingOrders.length}
+            <span className="bg-[#0B5CCB] text-white text-[11px] font-bold px-2 py-0.5 rounded-full font-mono">
+              {newOrders.length}
             </span>
           </div>
 
-          <div className="space-y-4 overflow-y-auto max-h-[580px] pr-1.5 scrollbar-thin">
-            {pendingOrders.length === 0 ? (
-              <div className="text-center py-12 text-zinc-400 font-serif italic text-xs space-y-2">
-                <UtensilsCrossed className="mx-auto text-zinc-300 opacity-60" size={30} />
-                <p>No new order slips active</p>
+          <div className="flex-1 overflow-y-auto space-y-4 max-h-[420px] pr-1 scrollbar-thin">
+            {newOrders.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center py-20 text-gray-500 text-xs italic">
+                No new orders received.
               </div>
             ) : (
-              pendingOrders.map(order => (
-                <div key={order.id} className="bg-white rounded-2xl p-4 border border-brand-outline-variant/40 luxury-shadow space-y-3.5 relative overflow-hidden transition hover:border-primary-brand/35">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-serif font-black text-lg text-[#2C2A28]">Table Stall {order.tableNumber}</h4>
-                      <p className="text-[9px] text-zinc-400 font-mono">Slip: #{order.id.slice(-5).toUpperCase()}</p>
-                    </div>
-                    <div className={`flex items-center gap-1 font-mono text-xs font-bold border rounded-lg py-1 px-2.5 ${getTimerColor(order.createdAt)}`}>
-                      <Clock size={11} />
-                      <span>{getElapsedTime(order.createdAt)}</span>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-dashed border-brand-outline-variant/40 pt-2.5 space-y-2">
-                    {order.items.map((item, id) => (
-                      <div key={id} className="flex justify-between items-start text-xs text-[#2C2A28]">
-                        <div className="space-y-0.5">
-                          <p className="font-serif font-bold">
-                            <span className="text-primary-brand font-mono font-black pr-1">{item.quantity}x</span> {item.menuItem.name}
-                          </p>
-                          <p className="text-[10px] text-zinc-500 leading-none">{item.menuItem.englishName}</p>
-                          {item.selectedModifiers && item.selectedModifiers.length > 0 && (
-                            <p className="text-[9px] text-[#ac2471] italic">
-                              » {item.selectedModifiers.join(', ')}
-                            </p>
-                          )}
-                          {item.note && (
-                            <p className="text-[9px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md inline-block font-sans mt-0.5 border border-amber-100">
-                              Note: "{item.note}"
-                            </p>
-                          )}
-                        </div>
+              newOrders.map(order => {
+                const timerColor = getTimerColor(order.createdAt);
+                return (
+                  <div key={order.id} className="bg-white/5 border border-white/10 rounded-2xl p-4 space-y-3 hover:bg-white/10 transition">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h5 className="font-extrabold text-[#FAF8F3]">Table {order.tableNumber}</h5>
+                        <p className="text-[10px] text-gray-500 font-mono">{order.id}</p>
                       </div>
-                    ))}
-                  </div>
-
-                  {order.specialInstructions && (
-                    <div className="bg-neutral-50 p-2 rounded-xl text-[10px] text-zinc-600 border border-neutral-100">
-                      <strong className="font-sans block text-zinc-800">Special Instructions:</strong>
-                      "{order.specialInstructions}"
+                      <div className={`font-mono text-xs font-bold bg-white/5 px-2 py-0.5 rounded-lg flex items-center gap-1 border border-white/5 ${timerColor}`}>
+                        <Clock size={11} />
+                        <span>{getOrderTimerStr(order.createdAt)}</span>
+                      </div>
                     </div>
-                  )}
 
-                  <button 
-                    onClick={() => notifyPrepare(order.id)}
-                    className="w-full bg-[#primary-brand] bg-primary-brand hover:opacity-90 text-white font-serif font-semibold text-xs tracking-wider py-2.5 rounded-xl shadow-xs transition flex justify-center items-center gap-1.5 cursor-pointer"
-                  >
-                    <Flame size={13} className="animate-pulse" />
-                    <span>ಅಡುಗೆ ಪ್ರಾರಂಭಿಸಿ (Ignite Cook)</span>
-                  </button>
-                </div>
-              ))
+                    {/* Order Items */}
+                    <div className="border-t border-dashed border-white/10 pt-2 space-y-1 text-xs">
+                      {order.items.map((item, idx) => (
+                        <div key={idx} className="flex justify-between text-gray-300">
+                          <div>
+                            <span className="font-extrabold text-white pr-1.5">{item.quantity}x</span>
+                            <span>{item.menuItem.name}</span>
+                            <span className="text-[9px] text-gray-500 block">
+                              Size: {item.variant} • Spice: {item.spiceLevel}
+                            </span>
+                            {item.addOns.length > 0 && (
+                              <span className="text-[9px] text-[#FFC857] block">
+                                Add: {item.addOns.map(a => a.name).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {order.specialInstructions && (
+                      <div className="bg-[#FFC857]/10 text-[#FFC857] border border-[#FFC857]/20 p-2 rounded-xl text-[10px]">
+                        <strong>Note:</strong> "{order.specialInstructions}"
+                      </div>
+                    )}
+
+                    {/* Actions */}
+                    <div className="flex gap-2 pt-1">
+                      <button 
+                        onClick={() => handleAccept(order.id)}
+                        className="flex-1 bg-[#34C759] hover:bg-[#34C759]/90 text-white font-bold text-xs py-2 rounded-xl transition cursor-pointer flex justify-center items-center gap-1.5 shadow-sm"
+                      >
+                        <Flame size={12} /> Accept
+                      </button>
+                      <button 
+                        onClick={() => handleStartCancel(order.id)}
+                        className="bg-[#FF5A5F]/20 hover:bg-[#FF5A5F]/35 text-[#FF5A5F] font-bold text-xs px-3 rounded-xl transition border border-[#FF5A5F]/10 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Column 2: Preparing Queue */}
-        <div className="bg-[#FAF7F2] p-5 rounded-[24px] border border-brand-outline-variant/50 space-y-4 shadow-sm">
-          <div className="flex justify-between items-center border-b border-brand-outline-variant/30 pb-3">
+        {/* Column 2: IN PROGRESS (lg:col-span-4) */}
+        <div className="lg:col-span-4 bg-white/5 p-4 rounded-3xl border border-white/5 flex flex-col space-y-4">
+          <div className="flex justify-between items-center border-b border-white/10 pb-2">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-orange-50 flex items-center justify-center text-orange-600 border border-orange-100">
-                <Flame size={15} className="animate-spin" />
-              </div>
-              <div>
-                <h3 className="font-serif text-base font-bold text-[#2C2A28]">ಅಡುಗೆಯಲ್ಲಿದೆ (Cooking Prep)</h3>
-                <p className="text-[10px] text-zinc-500">Active chef lines</p>
-              </div>
+              <Flame size={16} className="text-[#FFC857] animate-pulse" />
+              <h4 className="font-extrabold text-sm uppercase tracking-wider">In Progress</h4>
             </div>
-            <span className="font-mono text-xs font-bold bg-orange-600 text-white py-0.5 px-2.5 rounded-full">
+            <span className="bg-[#FFC857] text-[#101828] text-[11px] font-bold px-2 py-0.5 rounded-full font-mono">
               {preparingOrders.length}
             </span>
           </div>
 
-          <div className="space-y-4 overflow-y-auto max-h-[580px] pr-1.5 scrollbar-thin">
+          <div className="flex-1 overflow-y-auto space-y-4 max-h-[420px] pr-1 scrollbar-thin">
             {preparingOrders.length === 0 ? (
-              <div className="text-center py-12 text-zinc-400 font-serif italic text-xs space-y-2">
-                <Flame className="mx-auto text-zinc-200" size={30} />
-                <p>No active preparations</p>
+              <div className="h-full flex flex-col items-center justify-center py-20 text-gray-500 text-xs italic">
+                No active cooking tickets.
               </div>
             ) : (
-              preparingOrders.map(order => (
-                <div key={order.id} className="bg-white rounded-2xl p-4 border border-orange-200/50 shadow-md space-y-3.5 relative overflow-hidden transition">
-                  <div className="absolute top-0 left-0 h-1 bg-amber-500 animate-pulse w-full"></div>
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-serif font-black text-lg text-[#2C2A28]">Table Stall {order.tableNumber}</h4>
-                      <p className="text-[9px] text-zinc-400 font-mono">Slip: #{order.id.slice(-5).toUpperCase()}</p>
-                    </div>
-                    <div className={`flex items-center gap-1 font-mono text-xs font-bold border rounded-lg py-1 px-2.5 ${getTimerColor(order.createdAt)}`}>
-                      <Clock size={11} className="animate-spin text-orange-500" />
-                      <span>{getElapsedTime(order.createdAt)}</span>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-dashed border-brand-outline-variant/40 pt-2.5 space-y-2">
-                    {order.items.map((item, id) => (
-                      <div key={id} className="flex justify-between items-start text-xs text-[#2C2A28]">
-                        <div className="space-y-0.5">
-                          <p className="font-serif font-bold">
-                            <span className="text-amber-600 font-bold pr-1">{item.quantity}x</span> {item.menuItem.name}
-                          </p>
-                          <p className="text-[10px] text-zinc-500">{item.menuItem.englishName}</p>
-                          {item.selectedModifiers && item.selectedModifiers.length > 0 && (
-                            <p className="text-[9px] text-[#ac2471] italic">
-                              » {item.selectedModifiers.join(', ')}
-                            </p>
-                          )}
-                          {item.note && (
-                            <p className="text-[9px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-md inline-block mt-0.5 border border-amber-100">
-                              Note: "{item.note}"
-                            </p>
-                          )}
-                        </div>
+              preparingOrders.map(order => {
+                const timerColor = getTimerColor(order.createdAt);
+                return (
+                  <div key={order.id} className="bg-white/5 border border-[#FFC857]/30 rounded-2xl p-4 space-y-3">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h5 className="font-extrabold text-[#FAF8F3]">Table {order.tableNumber}</h5>
+                        <p className="text-[10px] text-gray-500 font-mono">{order.id}</p>
                       </div>
-                    ))}
-                  </div>
-
-                  {order.specialInstructions && (
-                    <div className="bg-neutral-50 p-2 rounded-xl text-[10px] text-zinc-600 border border-neutral-100">
-                      "{order.specialInstructions}"
+                      <div className={`font-mono text-xs font-bold bg-white/5 px-2 py-0.5 rounded-lg flex items-center gap-1 border border-white/5 ${timerColor}`}>
+                        <Clock size={11} className="animate-spin text-[#FFC857]" />
+                        <span>{getOrderTimerStr(order.createdAt)}</span>
+                      </div>
                     </div>
-                  )}
 
-                  <button 
-                    onClick={() => notifyReady(order.id)}
-                    className="w-full bg-[#f2ede9] hover:bg-[#ffb6c1]/20 border border-[#ac2471]/30 text-primary-brand font-serif font-semibold text-xs tracking-wider py-2.5 rounded-xl transition flex justify-center items-center gap-1.5 cursor-pointer"
-                  >
-                    <Check size={13} />
-                    <span>ಸಿದ್ಧವಾಗಿದೆ (Ready/Plated)</span>
-                  </button>
-                </div>
-              ))
+                    {/* Items */}
+                    <div className="border-t border-dashed border-white/10 pt-2 space-y-2 text-xs">
+                      {order.items.map((item, idx) => (
+                        <div key={idx} className="flex justify-between text-gray-300">
+                          <div>
+                            <span className="font-extrabold text-[#FFC857] pr-1.5">{item.quantity}x</span>
+                            <span>{item.menuItem.name}</span>
+                            <span className="text-[9px] text-gray-500 block">
+                              Size: {item.variant} • Spice: {item.spiceLevel}
+                            </span>
+                            {item.addOns.length > 0 && (
+                              <span className="text-[9px] text-[#FFC857] block">
+                                Add: {item.addOns.map(a => a.name).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {order.specialInstructions && (
+                      <div className="bg-[#FFC857]/5 text-gray-400 border border-white/5 p-2 rounded-xl text-[10px] italic">
+                        "{order.specialInstructions}"
+                      </div>
+                    )}
+
+                    {/* Ready CTA */}
+                    <button 
+                      onClick={() => handleSetReady(order.id)}
+                      className="w-full bg-[#FAF8F3] hover:bg-gray-150 text-[#101828] font-bold text-xs py-2 rounded-xl transition cursor-pointer flex justify-center items-center gap-1.5 shadow-sm border border-white/10"
+                    >
+                      <CheckCircle size={12} className="text-[#34C759]" /> Mark Ready
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Column 3: Ready to Serve Queue */}
-        <div className="bg-[#FAF7F2] p-5 rounded-[24px] border border-brand-outline-variant/50 space-y-4 shadow-sm">
-          <div className="flex justify-between items-center border-b border-brand-outline-variant/30 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600 border border-emerald-100 animate-pulse">
-                <Compass size={15} />
-              </div>
-              <div>
-                <h3 className="font-serif text-base font-bold text-[#2C2A28]">ಬಡಿಸಲು ಸಿದ್ಧ (Ready to Serve)</h3>
-                <p className="text-[10px] text-zinc-500">Waitstaff calling</p>
-              </div>
-            </div>
-            <span className="font-mono text-xs font-bold bg-emerald-600 text-white py-0.5 px-2.5 rounded-full">
+        {/* Column 3: READY FOR PICKUP BANNER (lg:col-span-3) */}
+        <div className="lg:col-span-3 bg-white/5 p-4 rounded-3xl border border-white/5 flex flex-col space-y-4">
+          <div className="flex justify-between items-center border-b border-white/10 pb-2">
+            <h4 className="font-extrabold text-sm uppercase tracking-wider text-[#34C759]">Ready for Pickup</h4>
+            <span className="bg-[#34C759] text-white text-[11px] font-bold px-2 py-0.5 rounded-full font-mono">
               {readyOrders.length}
             </span>
           </div>
 
-          <div className="space-y-4 overflow-y-auto max-h-[580px] pr-1.5 scrollbar-thin">
+          <div className="flex-1 overflow-y-auto space-y-4 max-h-[420px] pr-1 scrollbar-none">
             {readyOrders.length === 0 ? (
-              <div className="text-center py-12 text-zinc-400 font-serif italic text-xs space-y-2">
-                <Compass className="mx-auto text-zinc-200" size={30} />
-                <p>No meals waiting for service</p>
+              <div className="h-full flex flex-col items-center justify-center py-20 text-gray-500 text-xs italic text-center">
+                Waiting for plates.
               </div>
             ) : (
               readyOrders.map(order => (
-                <div key={order.id} className="bg-white rounded-2xl p-4 border-l-4 border-l-emerald-500 border border-zinc-200/60 shadow-md space-y-3.5 relative overflow-hidden transition">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-serif font-black text-lg text-[#2C2A28]">Table Stall {order.tableNumber}</h4>
-                      <p className="text-[9px] text-zinc-400 font-mono">Slip: #{order.id.slice(-5).toUpperCase()}</p>
-                    </div>
-                    <div className="bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center gap-1 font-mono text-xs font-bold rounded-lg py-1 px-2.5">
-                      <Award size={11} />
-                      <span>Ready</span>
-                    </div>
+                <div key={order.id} className="bg-[#34C759]/10 border border-[#34C759]/30 rounded-2xl p-4 text-center space-y-3 relative overflow-hidden animate-pulse-ring">
+                  <div className="absolute top-0 right-0 w-2 h-full bg-[#34C759]"></div>
+                  <div>
+                    <h5 className="font-extrabold text-lg text-white">READY FOR PICKUP</h5>
+                    <p className="text-xs font-extrabold text-[#34C759] mt-1">Table {order.tableNumber}</p>
+                    <p className="text-[10px] text-gray-400 font-mono">{order.id}</p>
                   </div>
-
-                  <div className="border-t border-dashed border-brand-outline-variant/40 pt-2.5 space-y-1.5 text-xs text-[#2C2A28]">
-                    {order.items.map((item, id) => (
-                      <div key={id} className="flex justify-between font-bold">
-                        <span>{item.quantity}x {item.menuItem.name}</span>
-                        <span className="text-[10px] text-zinc-500 font-normal">Table {order.tableNumber}</span>
-                      </div>
+                  <div className="text-xs text-gray-300 font-medium">
+                    {order.items.map((i, idx) => (
+                      <div key={idx}>{i.quantity}x {i.menuItem.name}</div>
                     ))}
                   </div>
-
-                  <button 
-                    onClick={() => notifyComplete(order.id)}
-                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-serif font-semibold text-xs py-2.5 rounded-xl shadow-xs transition flex justify-center items-center gap-1.5 cursor-pointer"
+                  <button
+                    onClick={() => onUpdateOrderStatus(order.id, 'served')}
+                    className="w-full bg-[#34C759] hover:bg-[#34C759]/90 text-white font-bold text-xs py-2 rounded-xl transition cursor-pointer"
                   >
-                    <CheckCircle size={13} />
-                    <span>ಬಡಿಸಲಾಗಿದೆ (Delivered & Paid)</span>
+                    🚀 Waiter Served
                   </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Column 4: History / Archive (Tablet/Desktop Only view) */}
-        <div className="hidden xl:block bg-[#FAF7F2] p-5 rounded-[24px] border border-brand-outline-variant/50 space-y-4 shadow-sm">
-          <div className="flex justify-between items-center border-b border-brand-outline-variant/30 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-[#ede7e4] flex items-center justify-center text-zinc-600">
-                <Archive size={14} />
-              </div>
-              <div>
-                <h3 className="font-serif text-base font-bold text-[#2C2A28]">ನೀಡಲಾಗಿದೆ (Delivered Slip Logs)</h3>
-                <p className="text-[10px] text-zinc-500">Completed cycles today</p>
-              </div>
-            </div>
-            <span className="font-mono text-xs font-bold bg-[#ede7e4] text-[#2C2A28] py-0.5 px-2.5 rounded-full">
-              {archivableOrders.length}
-            </span>
-          </div>
-
-          <div className="space-y-3 overflow-y-auto max-h-[580px] pr-1.5 scrollbar-thin">
-            {archivableOrders.length === 0 ? (
-              <div className="text-center py-12 text-zinc-400 font-serif italic text-xs">
-                <p>No settled orders yet</p>
-              </div>
-            ) : (
-              archivableOrders.slice().reverse().map(order => (
-                <div key={order.id} className="bg-white/80 rounded-xl p-3 border border-brand-outline/10 text-xs text-[#2C2A28] space-y-1">
-                  <div className="flex justify-between font-serif font-bold text-[13px]">
-                    <span>Table {order.tableNumber}</span>
-                    <span className="font-mono text-zinc-500 text-xs">${order.total.toFixed(2)}</span>
-                  </div>
-                  <div className="text-[10px] text-zinc-500 truncate flex justify-between">
-                    <span>{order.items.map(i => `${i.quantity}x ${i.menuItem.name}`).join(', ')}</span>
-                    <span className="font-mono text-[9px]">{new Date(order.createdAt).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
-                  </div>
                 </div>
               ))
             )}
@@ -376,6 +337,74 @@ export default function KitchenDisplaySystem({ orders, onUpdateStatus }: Kitchen
         </div>
 
       </div>
+
+      {/* Cancel Order Manager PIN Modal */}
+      {cancellingOrderId && (
+        <div className="absolute inset-0 bg-black/70 flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-[#101828] border border-white/10 p-6 rounded-3xl max-w-sm w-full space-y-4 shadow-2xl">
+            <div className="flex items-center gap-2 text-[#FF5A5F]">
+              <ShieldAlert size={24} />
+              <h4 className="font-extrabold text-base uppercase tracking-wider">Manager Authentication</h4>
+            </div>
+
+            <p className="text-xs text-gray-400 leading-snug">
+              Order <span className="font-mono text-white font-bold">{cancellingOrderId}</span> requires manager authorisation to cancel.
+            </p>
+
+            {/* PIN Input */}
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">Manager PIN</label>
+              <input
+                type="password"
+                maxLength={4}
+                value={managerPin}
+                onChange={(e) => {
+                  setManagerPin(e.target.value);
+                  setPinError(false);
+                }}
+                placeholder="••••"
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 text-center text-white tracking-widest font-mono text-lg focus:outline-none focus:border-[#FF5A5F]"
+              />
+              <p className="text-[9px] text-[#FFC857] font-semibold">Demo PIN is: 1234</p>
+              {pinError && (
+                <p className="text-xs text-[#FF5A5F] font-bold">❌ Incorrect PIN. Please try again.</p>
+              )}
+            </div>
+
+            {/* Reason */}
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">Cancellation Reason</label>
+              <select
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+              >
+                <option value="Item unavailable">Item unavailable</option>
+                <option value="Kitchen capacity full">Kitchen capacity full</option>
+                <option value="Guest request">Guest request</option>
+                <option value="Technical issue">Technical issue</option>
+              </select>
+            </div>
+
+            {/* CTAs */}
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={handleSubmitCancel}
+                className="flex-1 bg-[#FF5A5F] hover:bg-[#FF5A5F]/90 text-white font-bold text-xs py-2.5 rounded-xl transition cursor-pointer"
+              >
+                Authorize Cancel
+              </button>
+              <button
+                onClick={() => setCancellingOrderId(null)}
+                className="bg-white/10 hover:bg-white/15 text-gray-300 font-bold text-xs px-4 rounded-xl transition border border-white/5 cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

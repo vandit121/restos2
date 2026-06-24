@@ -75,8 +75,10 @@ export default function CherryBlossomCanvas() {
         c.bezierCurveTo(-this.w / 2, -this.h / 2, -this.w / 2, this.h / 2, 0, this.h);
         c.bezierCurveTo(this.w / 2, this.h / 2, this.w / 2, -this.h / 2, 0, 0);
 
-        // Warm, elegant Sakura Pink (#FFB3DE or Sakura theme color)
-        c.fillStyle = `rgba(172, 36, 113, ${this.opacity * 0.45})`; // Primary cherry brand tone, softened
+        // Warm organic blue-gold tea leaf accents
+        c.fillStyle = this.w % 2 === 0 
+          ? `rgba(11, 92, 203, ${this.opacity * 0.08})` 
+          : `rgba(255, 200, 87, ${this.opacity * 0.12})`;
         c.fill();
         c.restore();
       }
@@ -104,9 +106,9 @@ export default function CherryBlossomCanvas() {
         width * 0.9, height * 0.1, 10,
         width * 0.8, height * 0.2, Math.max(width, height) * 0.8
       );
-      gradient.addColorStop(0, '#fff4f8'); // subtle sakura/morning light
-      gradient.addColorStop(0.4, '#fef8f5'); // warm almond bg
-      gradient.addColorStop(1, '#f9f0f4');
+      gradient.addColorStop(0, '#f0f5ff'); // subtle light blue
+      gradient.addColorStop(0.4, '#FAF8F3'); // warm cream white
+      gradient.addColorStop(1, '#f3f1eb'); // warm clay
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, width, height);
 
